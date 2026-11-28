@@ -22,7 +22,7 @@
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap"></noscript>
   <link rel="stylesheet" href="/oferta.css?v=14">
-  <link rel="stylesheet" href="/kontakt/form.css?v=1">
+  <link rel="stylesheet" href="/kontakt/form.css?v=2">
   <script type="application/ld+json">{"@context":"https://schema.org","@type":"ContactPage","name":"Kontakt z i-JANICKI","url":"https://i-janicki.pl/kontakt/","mainEntity":{"@type":"ProfessionalService","@id":"https://i-janicki.pl/#business","name":"i-JANICKI","email":"kontakt@i-janicki.pl","telephone":"+48575757817","url":"https://i-janicki.pl/","sameAs":["https://www.facebook.com/profile.php?id=61592979112779"],"areaServed":["Środa Śląska","Miękinia","Lutynia","Wrocław","Dolny Śląsk"]}}</script>
   <script defer src="/cookie-consent.js?v=2"></script>
 <script defer src="/analytics.js?v=11"></script>
@@ -47,7 +47,6 @@
       <div class="container">
         <p class="eyebrow">Kontakt i bezpłatna wstępna wycena</p>
         <h1 class="gradient-text">Porozmawiajmy o Twoim projekcie</h1>
-        <p class="hero-lead"><a href="#formularz">Napisz przez formularz</a>, zadzwoń lub odezwij się przez WhatsApp. W kilku zdaniach opisz firmę i to, czego potrzebujesz.</p>
       </div>
     </section>
 
@@ -77,8 +76,6 @@
               <small>Otwórz profil</small>
             </a>
           </div>
-          <p class="contact-note">Obsługuję firmy ze Środy Śląskiej, Miękini, Lutyni, Wrocławia i okolic. Projekty stron oraz aplikacji realizuję także całkowicie zdalnie.</p>
-          <a class="text-link" href="/oferta/">Zobacz całą ofertę <span aria-hidden="true">→</span></a>
         </section>
 
         <section class="contact-form-card" id="formularz" aria-labelledby="contact-form-title">
@@ -89,13 +86,15 @@
             <input type="hidden" name="from_name" value="i-janicki.pl">
             <input type="checkbox" name="botcheck" tabindex="-1" autocomplete="off" hidden>
 
-            <div class="contact-form-field">
-              <label for="contact-name">Nadawca</label>
-              <input id="contact-name" name="name" type="text" required minlength="2" autocomplete="name" placeholder="Imię lub pseudonim">
-            </div>
-            <div class="contact-form-field">
-              <label for="contact-reply">E-mail lub numer telefonu</label>
-              <input id="contact-reply" name="contact" type="text" required autocomplete="email" autocapitalize="none" spellcheck="false">
+            <div class="contact-form-row">
+              <div class="contact-form-field">
+                <label for="contact-name">Nadawca</label>
+                <input id="contact-name" name="name" type="text" required minlength="2" autocomplete="name" placeholder="Imię lub pseudonim">
+              </div>
+              <div class="contact-form-field">
+                <label for="contact-reply">E-mail lub numer telefonu</label>
+                <input id="contact-reply" name="contact" type="text" required autocomplete="email" autocapitalize="none" spellcheck="false">
+              </div>
             </div>
             <div class="contact-form-field">
               <label for="contact-message">Wiadomość</label>
@@ -113,6 +112,12 @@
             <noscript><p>Aby skorzystać z formularza, włącz JavaScript lub <a href="mailto:kontakt@i-janicki.pl">wyślij e-mail</a>.</p></noscript>
           </form>
         </section>
+
+        <div>
+          <p class="contact-note"><a href="#formularz">Napisz przez formularz</a>, zadzwoń lub odezwij się przez WhatsApp. W kilku zdaniach opisz firmę i to, czego potrzebujesz.</p>
+          <p class="contact-note">Obsługuję firmy ze Środy Śląskiej, Miękini, Lutyni, Wrocławia i okolic. Projekty stron oraz aplikacji realizuję także całkowicie zdalnie.</p>
+          <a class="text-link" href="/oferta/">Zobacz całą ofertę <span aria-hidden="true">→</span></a>
+        </div>
       </div>
     </section>
   </main>

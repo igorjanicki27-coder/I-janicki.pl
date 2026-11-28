@@ -1,17 +1,20 @@
 .contact-layout {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  align-items: start;
+  grid-template-columns: minmax(0, 1fr);
   gap: clamp(24px, 4vw, 40px);
 }
-
-.contact-layout .contact-method { padding-inline: 16px; }
 
 .contact-form-card {
   padding: clamp(18px, 3vw, 28px);
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius);
+}
+
+.contact-form-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  column-gap: 18px;
 }
 
 .contact-form-field {
@@ -64,6 +67,6 @@
 .contact-form-status[data-state="error"] { color: #ffb4bd; }
 .contact-form-status[data-state="success"] { color: #a5e8bf; }
 
-@media (max-width: 960px) {
-  .contact-layout { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 640px) {
+  .contact-form-row { grid-template-columns: minmax(0, 1fr); }
 }

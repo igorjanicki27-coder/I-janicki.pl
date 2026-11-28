@@ -41,6 +41,12 @@ import {
   appendFirmHistory,
 } from './core.js?v=46';
 import { openInvoicePreview } from './invoice.js?v=26';
+import {
+  canReleaseInvoiceNumber,
+  getInvoiceNumberingState,
+  nextInvoiceNumber as getNextInvoiceNumber,
+  releaseInvoiceNumber,
+} from './invoice-numbering.mjs?v=1';
 
 // --- State ---
 let state = initializeState();
@@ -531,19 +537,7 @@ function renderFirmSelector() {
 
 // --- Modals ---
 function nextInvoiceNumber(issueDate, commit = false) {
-  const year = String(issueDate).slice(0, 4);
-  if (!state.invoiceCounterDates) state.invoiceCounterDates = {};
-  const lastDate = state.invoiceCounterDates[year];
-  // Sprawdz, czy data nie jest wczesniejsza niz ostatnia dla tego roku
-  if (lastDate && issueDate < lastDate) {
-    return null; // sygnalizuje blad – data wczesniejsza niz poprzednia
-  }
-  const current = Number(state.invoiceCounters[year] || 0) + 1;
-  if (commit) {
-    state.invoiceCounters[year] = current;
-    state.invoiceCounterDates[year] = issueDate;
-  }
-  return `${current}/i-JANICKI/${year}`;
+  return getNextInvoiceNumber(state, issueDate, commit);
 }
 
 
@@ -634,12 +628,8 @@ function openOwnInvoiceStep2(prefill = null) {
   if (!firm) return;
   const issueDate = prefill?.issueDate || new Date().toISOString().slice(0, 10);
   const currentYear = issueDate.slice(0, 4);
-  let minDate = '';
-  if (state.invoiceCounterDates?.[currentYear]) {
-    const nextDay = new Date(state.invoiceCounterDates[currentYear]);
-    nextDay.setDate(nextDay.getDate() + 1);
-    minDate = nextDay.toISOString().slice(0, 10);
-  }
+  const { lastDate } = getInvoiceNumberingState(state, currentYear);
+  const minDate = lastDate;
   const { months, selectedMonth: selMonth } = getInvoiceMonthOptions();
   const selectedMonth = prefill?.month || selMonth;
 
@@ -667,8 +657,7 @@ function openOwnInvoiceStep2(prefill = null) {
     const data = new FormData(form);
     const issueDate = String(data.get('issueDate'));
     const year = issueDate.slice(0, 4);
-    if (!state.invoiceCounterDates) state.invoiceCounterDates = {};
-    const lastDate = state.invoiceCounterDates[year];
+    const { lastDate } = getInvoiceNumberingState(state, year);
     if (lastDate && issueDate < lastDate) {
       window.alert(`Nie mozesz wystawic faktury z data ${issueDate}. Ostatnia faktura z tego roku ma date ${lastDate}. Numer nie moze miec daty wczesniejszej niz poprzedni.`);
       return;
@@ -918,7 +907,12 @@ function openOwnInvoiceStep3(step2Data, existingInvoice = null) {
         firm,
         issuer: state.settings.issuer,
         onSave: () => {
-          invoice.number = nextInvoiceNumber(invoice.issueDate, true);
+          const number = nextInvoiceNumber(invoice.issueDate, true);
+          if (!number) {
+            window.alert('Nie można zapisać faktury z datą wcześniejszą niż ostatnia faktura w tym roku.');
+            return;
+          }
+          invoice.number = number;
           firm.invoices.push(invoice);
           firm.updatedAt = new Date().toISOString();
           state.ui.selectedFirmId = firm.id;
@@ -1196,32 +1190,18 @@ async function deleteInvoice(id) {
   const invoice = findInvoice(id);
   if (!firm || !invoice) return;
 
-  // Sprawdz, czy numer moze zostac zwolniony
-  let canFreeNumber = false;
-  if (invoice.kind === 'own' && invoice.number) {
-    const parts = invoice.number.split('/');
-    const numYear = parts[parts.length - 1]; // rok z numeru, np. "2026"
-    // Sprawdz czy istnieje nowsza faktura wlasna w tym samym roku
-    const newerExists = firm.invoices.some((inv) =>
-      inv.id !== invoice.id &&
-      inv.kind === 'own' &&
-      inv.status !== 'cancelled' &&
-      inv.number &&
-      inv.number.endsWith('/' + numYear) &&
-      inv.issueDate > invoice.issueDate
-    );
-    canFreeNumber = !newerExists;
-  }
+  const canFreeNumber = canReleaseInvoiceNumber(state, invoice);
 
   const msg = canFreeNumber
     ? 'Usunac ten dokument? Numer faktury zostanie zwolniony i bedzie mogl byc ponownie uzyty.'
-    : 'Usunac ten dokument? Numer faktury NIE zostanie zwolniony (istnieje nowsza faktura w tym roku).';
+    : 'Usunac ten dokument? Numer faktury NIE zostanie zwolniony.';
 
   if (!window.confirm(msg)) return;
 
   for (const attachmentId of invoice.attachmentIds || []) {
     await deleteAttachment(attachmentId);
   }
+  releaseInvoiceNumber(state, invoice);
   firm.invoices = firm.invoices.filter((item) => item.id !== id);
   removeLinkedWalletEntries(id);
   firm.expenses = firm.expenses.filter((item) => item.linkedInvoiceId !== id);
@@ -1233,39 +1213,6 @@ async function deleteInvoice(id) {
     amount: invoice.amount,
     meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
   });
-
-  // Zwolnij numer jezeli mozna
-  if (canFreeNumber && invoice.number) {
-    const parts = invoice.number.split('/');
-    const numYear = parts[parts.length - 1];
-    if (state.invoiceCounters[numYear]) {
-      const current = state.invoiceCounters[numYear];
-      if (current > 0) {
-        state.invoiceCounters[numYear] = current - 1;
-      }
-      if (state.invoiceCounters[numYear] <= 0) {
-        delete state.invoiceCounters[numYear];
-        delete state.invoiceCounterDates[numYear];
-      } else {
-        // Ustaw date licznika na date ostatniej pozostalej faktury w tym roku (globalnie)
-        let latestRemainingDate = '';
-        for (const f of state.firms) {
-          for (const inv of f.invoices) {
-            if (inv.kind === 'own' && inv.status !== 'cancelled' && inv.number && inv.number.endsWith('/' + numYear)) {
-              if (inv.issueDate > latestRemainingDate) {
-                latestRemainingDate = inv.issueDate;
-              }
-            }
-          }
-        }
-        if (latestRemainingDate) {
-          state.invoiceCounterDates[numYear] = latestRemainingDate;
-        } else {
-          delete state.invoiceCounterDates[numYear];
-        }
-      }
-    }
-  }
 
   persist();
   render();

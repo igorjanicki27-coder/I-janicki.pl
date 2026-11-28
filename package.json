@@ -13,6 +13,7 @@
     "audit:seo": "node scripts/audit-seo-content.mjs",
     "test:google-reviews": "node --test scripts/google-business-reviews.test.mjs",
     "test:firma-posts": "node --experimental-vm-modules --test scripts/firma-post-storage.test.mjs scripts/firma-post-schedule.test.mjs scripts/firma-reminder-request.test.mjs",
+    "test:firma-invoices": "node --test scripts/firma-invoice-numbering.test.mjs",
     "test:cookie-consent": "node --test scripts/cookie-consent.test.mjs",
     "test:footer-referrals": "node --test scripts/footer-referrals.test.mjs",
     "cleanup:cookie-consent": "node scripts/cleanup-cookie-consents.mjs",
