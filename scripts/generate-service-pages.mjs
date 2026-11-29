@@ -21,6 +21,15 @@ const offerNavigation = [
   ['oferta/opieka-it', 'Opieka IT']
 ];
 
+const offerServices = [
+  { slug: 'oferta/strony-www', title: 'Strony WWW', description: 'Projektowanie i tworzenie responsywnych stron internetowych dopasowanych do celu firmy.' },
+  { slug: 'oferta/aplikacje', title: 'Aplikacje', description: 'Aplikacje webowe, desktopowe i mobilne dopasowane do procesu w firmie.' },
+  { slug: 'kampanie-reklamowe', title: 'Kampanie reklamowe', description: 'Tworzenie, prowadzenie i optymalizacja kampanii Google Ads.' },
+  { slug: 'oferta/opieka-it', title: 'Opieka IT', description: 'Bieżące wsparcie, aktualizacje, monitoring i pomoc techniczna.' },
+  { slug: 'oferta/sieci', title: 'Sieci LAN, Wi-Fi i VPN', description: 'Projektowanie, konfiguracja i diagnoza sieci dla firm oraz domów.' },
+  { slug: 'oferta/seo', title: 'Pozycjonowanie i SEO', description: 'Techniczne SEO, rozwój treści i widoczność na właściwe zapytania.' }
+];
+
 const locationNavigation = [
   ['lokalizacje/wroclaw', 'Wrocław'],
   ['lokalizacje/sroda-slaska', 'Środa Śląska'],
@@ -107,53 +116,23 @@ const pages = [
     areaServed: ['Środa Śląska', 'Miękinia', 'Wrocław', 'Dolny Śląsk'],
     metaTitle: 'Cennik stron internetowych i aplikacji | i-JANICKI',
     metaDescription: 'Sprawdź orientacyjny cennik usług i-JANICKI. Strony internetowe od 49 zł/mies., aplikacje od 99 zł/mies. Środa Śląska, Miękinia i Wrocław.',
-    eyebrow: 'Przejrzyste widełki • indywidualna wycena',
     title: 'Cennik stron internetowych i usług IT',
-    lead: 'Poznaj ceny początkowe, zanim opiszesz projekt. Każde zlecenie wyceniam indywidualnie, ale od początku wskazuję, co wpływa na budżet i gdzie można uprościć zakres.',
-    facts: [
-      ['Strony', 'od 49 zł/mies.'],
-      ['Aplikacje', 'od 99 zł/mies.'],
-      ['Sieci', 'od 150 zł/h'],
-      ['Opieka IT', 'od 300 zł/mc']
-    ],
-    benefitsTitle: 'Od czego zależy cena strony?',
-    benefitsLead: 'Dwie podobnie wyglądające strony mogą wymagać zupełnie innego nakładu pracy. Największe znaczenie mają zakres treści, funkcje oraz stopień indywidualnego dopasowania.',
-    benefits: [
-      ['Liczba podstron i treści', 'Strona główna z kilkoma sekcjami kosztuje mniej niż serwis z osobnymi usługami, realizacjami, poradnikami i wersjami językowymi.'],
-      ['Funkcje oraz integracje', 'Formularze, panele, logowanie, płatności, zewnętrzne API lub automatyzacje zwiększają zakres projektu i czas testów.'],
-      ['Materiały i projekt', 'Na cenę wpływa również gotowość tekstów, zdjęć, identyfikacji wizualnej oraz liczba przygotowywanych wariantów.']
-    ],
-    scopeTitle: 'Co ustalam przed podaniem końcowej ceny',
-    scopeLead: 'Krótka rozmowa pozwala oddzielić funkcje potrzebne od tych, które można bezpiecznie odłożyć na kolejny etap.',
+    lead: 'To ceny początkowe. Dokładną kwotę podam po ustaleniu zakresu prac.',
     scope: [
-      'Cel strony i rodzaj odbiorcy',
-      'Planowana liczba podstron',
-      'Zakres dostarczonych materiałów',
-      'Formularze, integracje i funkcje dodatkowe',
-      'Wymagania dotyczące wyglądu i animacji',
-      'Treści lokalne oraz zakres SEO',
-      'Termin realizacji',
-      'Zakres wsparcia po publikacji'
+      ['Zakres prac', 'Cel projektu, liczba podstron lub ekranów, wygląd, animacje i zakres SEO.'],
+      ['Materiały i funkcje', 'Gotowość tekstów i zdjęć oraz dodatkowe funkcje, np. formularze, płatności i integracje.'],
+      ['Termin i wsparcie', 'Termin realizacji oraz zakres opieki po uruchomieniu.']
     ],
-    processTitle: 'Jak wygląda wycena',
     process: [
-      ['Opisujesz potrzebę', 'Wystarczy krótko napisać, czym zajmuje się firma i czego oczekujesz od strony lub usługi.'],
-      ['Doprecyzowuję zakres', 'Zadaję pytania o funkcje, materiały, termin i elementy, które mają największe znaczenie.'],
-      ['Otrzymujesz propozycję', 'Przedstawiam zakres oraz orientacyjny harmonogram i koszt realizacji.'],
-      ['Podejmujesz decyzję', 'Wycena nie zobowiązuje do rozpoczęcia współpracy. Zakres możemy także podzielić na etapy.']
+      ['Opisujesz potrzebę', 'Napisz, czym zajmuje się Twoja firma i jakiej usługi potrzebujesz.'],
+      ['Ustalamy zakres', 'Dopytam o szczegóły, które wpływają na cenę.'],
+      ['Otrzymujesz propozycję', 'Przedstawiam zakres, harmonogram i koszt. Decyzja o współpracy należy do Ciebie.']
     ],
-    localTitle: 'Wycena dla firm z Dolnego Śląska i całej Polski',
-    localText: ['Lokalizacja nie podnosi ceny projektu internetowego. Firmy ze Środy Śląskiej, Miękini i Wrocławia obsługuję lokalnie, a większość ustaleń możemy przeprowadzić również zdalnie.', 'Najpierw dobieramy rozwiązanie do celu i budżetu. Jeżeli prostsza wersja wystarczy, powiem o tym wprost.'],
-    localPanelTitle: 'Wycena bez zobowiązań',
-    localPanelText: 'Napisz, jaki efekt chcesz osiągnąć. Otrzymasz propozycję zakresu dopasowaną do firmy, a nie automatyczny pakiet.',
-    areas: ['Środa Śląska', 'Miękinia', 'Wrocław', 'Realizacja zdalna'],
-    priceTitle: 'Orientacyjne ceny usług',
-    priceLead: 'Podane kwoty są cenami początkowymi. Dokładna wycena powstaje po ustaleniu zakresu, dzięki czemu wiadomo, jakie prace obejmuje budżet.',
     priceCards: [
-      ['Strona internetowa', 'od 49 zł/mies.', 'Strona wizytówkowa lub portfolio, responsywna i przygotowana pod podstawowe działania SEO.'],
-      ['Aplikacja na zamówienie', 'od 99 zł/mies.', 'Aplikacja webowa, desktopowa lub mobilna z logiką biznesową, integracjami i bazą danych.'],
-      ['Sieć i administracja', 'od 150 zł/h', 'Projekt, konfiguracja LAN/Wi-Fi, VPN, urządzeń sieciowych i zabezpieczeń.'],
-      ['Opieka IT', 'od 300 zł/mc', 'Bieżące wsparcie, aktualizacje i monitoring w uzgodnionym zakresie.']
+      { title: 'Strony internetowe', amount: 49, unit: 'miesięcznie', description: 'Wizytówka lub portfolio z wersją mobilną i podstawowym SEO.', slug: 'strony-www', linkLabel: 'Oferta stron WWW' },
+      { title: 'Aplikacje', amount: 99, unit: 'miesięcznie', description: 'Aplikacja webowa, desktopowa lub mobilna tworzona na zamówienie.', slug: 'aplikacje', linkLabel: 'Oferta aplikacji' },
+      { title: 'Sieci i administracja', amount: 150, unit: 'za godzinę', description: 'Projekt i konfiguracja sieci LAN, Wi-Fi, VPN i zabezpieczeń.', slug: 'sieci', linkLabel: 'Oferta sieci' },
+      { title: 'Opieka IT', amount: 300, unit: 'miesięcznie', description: 'Bieżące wsparcie, aktualizacje i monitoring w uzgodnionym zakresie.', slug: 'opieka-it', linkLabel: 'Oferta opieki IT' }
     ],
     faq: [
       ['Czy podane ceny są cenami końcowymi?', 'Nie. To ceny początkowe pokazujące skalę budżetu. Końcowa kwota zależy od zakresu funkcji, treści, integracji i terminu.'],
@@ -206,7 +185,10 @@ const pages = [
       ['Testy i publikacja', 'Sprawdzam stronę na różnych ekranach, poprawiam uzgodnione elementy i publikuję gotowy serwis.']
     ],
     localTitle: 'Współpraca stacjonarna lub całkowicie zdalna',
-    localText: ['Projekt strony możemy przeprowadzić online niezależnie od siedziby firmy. Rozmowy, prezentacje kolejnych wersji i odbiory nie wymagają spotkań stacjonarnych.', 'Jeżeli zależy Ci na ofercie opisanej dla konkretnego rynku, wybierz odpowiednią stronę lokalną. Ta podstrona opisuje samą usługę tworzenia stron WWW i nie zastępuje treści przygotowanych dla poszczególnych miejscowości.'],
+    localText: [
+      'Projekt strony możemy przeprowadzić online niezależnie od siedziby firmy. Rozmowy, prezentacje kolejnych wersji i odbiory nie wymagają spotkań stacjonarnych.',
+      'Jeżeli zależy Ci na ofercie opisanej dla konkretnego rynku, wybierz odpowiednią stronę lokalną. Ta podstrona opisuje samą usługę tworzenia stron WWW i nie zastępuje treści przygotowanych dla poszczególnych miejscowości.'
+    ],
     localPanelTitle: 'Jedna usługa, różne rynki',
     localPanelText: 'Zakres techniczny i zasady realizacji pozostają wspólne. Osobne strony lokalne rozwijają wyłącznie kontekst danego obszaru działania.',
     areas: ['Realizacja zdalna', 'Cała Polska', 'Spotkanie po ustaleniu'],
@@ -738,10 +720,82 @@ function renderFaq(items) {
   }).join('\n          ');
 }
 
-function renderRelated(currentSlug) {
+function renderRelated(currentSlug, { showArrow = true } = {}) {
+  const arrow = showArrow ? ' <span aria-hidden="true">→</span>' : '';
   return relatedServices.filter(function (item) { return item[0] !== currentSlug; }).slice(0, 4).map(function (item) {
-    return '<a href="/' + item[0] + '/">' + item[1] + ' <span aria-hidden="true">→</span></a>';
+    return '<a href="/' + item[0] + '/">' + item[1] + arrow + '</a>';
   }).join('\n          ');
+}
+
+function renderPricingContent(page) {
+  const priceCards = page.priceCards.map(function ({ title, amount, unit, description, slug, linkLabel }) {
+    return `          <li class="pricing-card">
+            <h2>${escapeHtml(title)}</h2>
+            <p class="pricing-rate"><span class="pricing-amount">od <strong>${amount}&nbsp;zł</strong></span> <span class="pricing-unit">${escapeHtml(unit)}</span></p>
+            <p class="pricing-description">${escapeHtml(description)}</p>
+            <a class="text-link" href="/oferta/${escapeHtml(slug)}/">${escapeHtml(linkLabel)}</a>
+          </li>`;
+  }).join('\n');
+  const scopeItems = page.scope.map(function ([title, description]) {
+    return `<div><dt>${escapeHtml(title)}</dt><dd>${escapeHtml(description)}</dd></div>`;
+  }).join('\n            ');
+  const processItems = page.process.map(function ([title, description]) {
+    return `<li><strong>${escapeHtml(title)}</strong><p>${escapeHtml(description)}</p></li>`;
+  }).join('\n            ');
+
+  return `    <section class="pricing-overview" aria-labelledby="pricing-title">
+      <div class="container">
+        <div class="pricing-intro">
+          <div>
+            <h1 id="pricing-title">${escapeHtml(page.title)}</h1>
+            <p>${escapeHtml(page.lead)}</p>
+          </div>
+          <div class="actions">
+            <a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a>
+            <a class="text-link" href="#zakres">Zasady wyceny</a>
+          </div>
+        </div>
+        <ul class="pricing-grid" role="list" aria-label="Ceny początkowe usług">
+${priceCards}
+        </ul>
+      </div>
+    </section>
+    <section class="section section-muted" id="zakres" aria-labelledby="pricing-scope-title">
+      <div class="container pricing-details">
+        <div>
+          <h2 id="pricing-scope-title">Od czego zależy cena?</h2>
+          <dl class="pricing-scope">
+            ${scopeItems}
+          </dl>
+        </div>
+        <div>
+          <h2>Jak wygląda wycena?</h2>
+          <ol class="pricing-steps">
+            ${processItems}
+          </ol>
+        </div>
+      </div>
+    </section>
+    <section class="section" aria-labelledby="pricing-faq-title">
+      <div class="container pricing-help">
+        <div>
+          <h2 id="pricing-faq-title">Pytania o ceny i rozliczenia</h2>
+          <div class="faq">${renderFaq(page.faq)}</div>
+        </div>
+        <div class="pricing-contact">
+          <h2>Potrzebujesz wyceny?</h2>
+          <p>Opisz w kilku zdaniach, czego potrzebuje Twoja firma.</p>
+          <a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a>
+        </div>
+      </div>
+    </section>
+    <section class="section section-muted" aria-labelledby="pricing-area-title">
+      <div class="container pricing-area">
+        <h2 id="pricing-area-title">Usługi lokalnie i zdalnie</h2>
+        <p>Obsługuję firmy ze Środy Śląskiej, Miękini i Wrocławia. Projekty internetowe realizuję również zdalnie dla firm z całej Polski, na tych samych zasadach cenowych.</p>
+        <nav class="related-links" aria-label="Powiązane usługi">${renderRelated(page.slug, { showArrow: false })}</nav>
+      </div>
+    </section>`;
 }
 
 function renderStructuredData(page) {
@@ -802,11 +856,73 @@ function renderBreadcrumbs(page) {
   return '<li><a href="/">Strona główna</a></li><li><a href="/oferta/">Oferta</a></li><li aria-current="page">' + escapeHtml(page.navLabel) + '</li>';
 }
 
-function renderPage(page) {
-  const canonical = SITE_URL + '/' + page.slug + '/';
+function renderServiceContent(page) {
+  const localHeading = '<p class="section-kicker">' + escapeHtml(page.localKicker || 'Lokalnie') + '</p><h2>' + escapeHtml(page.localTitle) + '</h2>';
   const localParagraphs = page.localText.map(function (text) { return '<p>' + escapeHtml(text) + '</p>'; }).join('\n            ');
   const scopeItems = page.scope.map(function (item) { return '<li>' + escapeHtml(item) + '</li>'; }).join('\n              ');
   const areaTags = page.areas.map(function (item) { return '<span>' + escapeHtml(item) + '</span>'; }).join('');
+
+  return [
+    '    <section class="hero">',
+    '      <div class="container hero-grid">',
+    '        <div>',
+    '          <p class="eyebrow">' + escapeHtml(page.eyebrow) + '</p>',
+    '          <h1 class="gradient-text">' + escapeHtml(page.title) + '</h1>',
+    '          <p class="hero-lead">' + escapeHtml(page.lead) + '</p>',
+    '          <div class="actions"><a class="button button-secondary" href="#zakres">Zobacz zakres</a><a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a></div>',
+    '        </div>',
+    '        <aside class="hero-card" aria-label="Najważniejsze informacje"><p class="hero-card-label">Najważniejsze informacje</p><dl class="facts">' + renderFacts(page.facts) + '</dl></aside>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section section-muted">',
+    '      <div class="container">',
+    '        <div class="section-heading"><p class="section-kicker">Dlaczego warto</p><h2>' + escapeHtml(page.benefitsTitle) + '</h2><p>' + escapeHtml(page.benefitsLead) + '</p></div>',
+    '        <div class="cards">' + renderCards(page.benefits) + '</div>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section" id="zakres">',
+    '      <div class="container scope-grid scope-grid-equal">',
+    '        <div class="section-heading"><p class="section-kicker">Zakres</p><h2>' + escapeHtml(page.scopeTitle) + '</h2><p>' + escapeHtml(page.scopeLead) + '</p></div>',
+    '        <div class="scope-panel"><ul class="check-list">' + scopeItems + '</ul></div>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section section-muted">',
+    '      <div class="container">',
+    '        <div class="section-heading"><p class="section-kicker">Proces</p><h2>' + escapeHtml(page.processTitle) + '</h2></div>',
+    '        <ol class="process-list">' + renderProcess(page.process) + '</ol>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section">',
+    '      <div class="container local-grid local-grid-equal">',
+    '        <div class="local-heading">' + localHeading + '</div>',
+    '        <div class="local-copy local-panel">' + localParagraphs + '</div>',
+    '        <aside class="local-panel"><strong>' + escapeHtml(page.localPanelTitle) + '</strong><p>' + escapeHtml(page.localPanelText) + '</p><div class="area-tags">' + areaTags + '</div></aside>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section section-muted">',
+    '      <div class="container">',
+    '        <div class="section-heading"><p class="section-kicker">Koszt</p><h2>' + escapeHtml(page.priceTitle) + '</h2><p>' + escapeHtml(page.priceLead) + '</p></div>',
+    '        <div class="price-grid">' + renderPriceCards(page.priceCards) + '</div>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section">',
+    '      <div class="container">',
+    '        <div class="section-heading"><p class="section-kicker">FAQ</p><h2>Najczęściej zadawane pytania</h2></div>',
+    '        <div class="faq">' + renderFaq(page.faq) + '</div>',
+    '      </div>',
+    '    </section>',
+    '    <section class="section">',
+    '      <div class="container cta"><p class="section-kicker">Porozmawiajmy</p><h2>Opisz krótko, czego potrzebuje Twoja firma</h2><p>Napisz, czego potrzebujesz. Ustalimy zakres prac i przygotuję wycenę.</p><div class="actions"><a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a></div></div>',
+    '    </section>',
+    '    <section class="section section-muted">',
+    '      <div class="container"><div class="section-heading"><p class="section-kicker">Powiązane usługi</p><h2>Sprawdź także</h2></div><nav class="related-links" aria-label="Powiązane usługi">' + renderRelated(page.slug) + '</nav></div>',
+    '    </section>',
+  ].join('\n');
+}
+
+function renderPage(page) {
+  const canonical = SITE_URL + '/' + page.slug + '/';
+  const isPricingPage = page.slug === 'cennik';
 
   return [
     '<!doctype html>',
@@ -836,12 +952,13 @@ function renderPage(page) {
     '  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
     '  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap" onload="this.onload=null;this.rel=\'stylesheet\'">',
     '  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap"></noscript>',
-    '  <link rel="stylesheet" href="/oferta.css?v=14">',
+    '  <link rel="stylesheet" href="/oferta.css?v=' + (isPricingPage ? '15' : '24') + '">',
+    ...(isPricingPage ? ['  <link rel="stylesheet" href="/cennik/cennik.css?v=3">'] : []),
     '  <script type="application/ld+json">' + renderStructuredData(page) + '</script>',
     '  <script defer src="/cookie-consent.js?v=2"></script>',
     '  <script defer src="/analytics.js?v=11"></script>',
     '  <script defer src="/oferta.js?v=11"></script>',
-    '  <link rel="stylesheet" href="/assets/quick-call.css?v=2">',
+    '  <link rel="stylesheet" href="/assets/quick-call.css?v=3">',
     '  <script defer src="/assets/quick-call.js?v=2"></script>',
     '</head>',
     '<body>',
@@ -856,61 +973,9 @@ function renderPage(page) {
     '      </nav>',
     '    </div>',
     '  </header>',
-    '  <main id="main">',
+    isPricingPage ? '  <main id="main" class="pricing-page">' : '  <main id="main">',
     '    <div class="container breadcrumbs" aria-label="Okruszki"><ol>' + renderBreadcrumbs(page) + '</ol></div>',
-    '    <section class="hero">',
-    '      <div class="container hero-grid">',
-    '        <div>',
-    '          <p class="eyebrow">' + escapeHtml(page.eyebrow) + '</p>',
-    '          <h1 class="gradient-text">' + escapeHtml(page.title) + '</h1>',
-    '          <p class="hero-lead">' + escapeHtml(page.lead) + '</p>',
-    '          <div class="actions"><a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a><a class="button button-secondary" href="#zakres">Zobacz zakres</a></div>',
-    '        </div>',
-    '        <aside class="hero-card" aria-label="Najważniejsze informacje"><p class="hero-card-label">Najważniejsze informacje</p><dl class="facts">' + renderFacts(page.facts) + '</dl></aside>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section section-muted">',
-    '      <div class="container">',
-    '        <div class="section-heading"><p class="section-kicker">Dlaczego warto</p><h2>' + escapeHtml(page.benefitsTitle) + '</h2><p>' + escapeHtml(page.benefitsLead) + '</p></div>',
-    '        <div class="cards">' + renderCards(page.benefits) + '</div>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section" id="zakres">',
-    '      <div class="container scope-grid">',
-    '        <div class="section-heading"><p class="section-kicker">Zakres</p><h2>' + escapeHtml(page.scopeTitle) + '</h2><p>' + escapeHtml(page.scopeLead) + '</p></div>',
-    '        <div class="scope-panel"><ul class="check-list">' + scopeItems + '</ul></div>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section section-muted">',
-    '      <div class="container">',
-    '        <div class="section-heading"><p class="section-kicker">Proces</p><h2>' + escapeHtml(page.processTitle) + '</h2></div>',
-    '        <ol class="process-list">' + renderProcess(page.process) + '</ol>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section">',
-    '      <div class="container local-grid">',
-    '        <div class="local-copy"><p class="section-kicker">' + escapeHtml(page.localKicker || 'Lokalnie') + '</p><h2>' + escapeHtml(page.localTitle) + '</h2>' + localParagraphs + '</div>',
-    '        <aside class="local-panel"><strong>' + escapeHtml(page.localPanelTitle) + '</strong><p>' + escapeHtml(page.localPanelText) + '</p><div class="area-tags">' + areaTags + '</div></aside>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section section-muted">',
-    '      <div class="container">',
-    '        <div class="section-heading"><p class="section-kicker">Koszt</p><h2>' + escapeHtml(page.priceTitle) + '</h2><p>' + escapeHtml(page.priceLead) + '</p></div>',
-    '        <div class="price-grid">' + renderPriceCards(page.priceCards) + '</div>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section">',
-    '      <div class="container">',
-    '        <div class="section-heading"><p class="section-kicker">FAQ</p><h2>Najczęściej zadawane pytania</h2></div>',
-    '        <div class="faq">' + renderFaq(page.faq) + '</div>',
-    '      </div>',
-    '    </section>',
-    '    <section class="section">',
-    '      <div class="container cta"><p class="section-kicker">Porozmawiajmy</p><h2>Opisz krótko, czego potrzebuje Twoja firma</h2><p>Napisz, czego potrzebujesz. Ustalimy zakres prac i przygotuję wycenę.</p><div class="actions"><a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a></div></div>',
-    '    </section>',
-    '    <section class="section section-muted">',
-    '      <div class="container"><div class="section-heading"><p class="section-kicker">Powiązane usługi</p><h2>Sprawdź także</h2></div><nav class="related-links" aria-label="Powiązane usługi">' + renderRelated(page.slug) + '</nav></div>',
-    '    </section>',
+    isPricingPage ? renderPricingContent(page) : renderServiceContent(page),
     '  </main>',
     '  <footer class="foot">',
     '    <span class="foot-copyright">© <span id="year" data-year></span> i-JANICKI</span>',
@@ -932,14 +997,6 @@ function renderHubCard(item) {
 }
 
 function renderOfferHub() {
-  const services = [
-    { slug: 'oferta/strony-www', kicker: 'Wspólna oferta', title: 'Strony WWW', description: 'Projektowanie i tworzenie responsywnych stron internetowych dopasowanych do celu firmy.' },
-    { slug: 'oferta/aplikacje', kicker: 'Wspólna oferta', title: 'Aplikacje', description: 'Aplikacje webowe, desktopowe i mobilne dopasowane do procesu w firmie.' },
-    { slug: 'kampanie-reklamowe', kicker: 'Wspólna oferta', title: 'Kampanie reklamowe', description: 'Tworzenie, prowadzenie i optymalizacja kampanii Google Ads.' },
-    { slug: 'oferta/opieka-it', kicker: 'Wspólna oferta', title: 'Opieka IT', description: 'Bieżące wsparcie, aktualizacje, monitoring i pomoc techniczna.' },
-    { slug: 'oferta/sieci', kicker: 'Wspólna oferta', title: 'Sieci LAN, Wi-Fi i VPN', description: 'Projektowanie, konfiguracja i diagnoza sieci dla firm oraz domów.' },
-    { slug: 'oferta/seo', kicker: 'Wspólna oferta', title: 'Pozycjonowanie i SEO', description: 'Techniczne SEO, rozwój treści i widoczność na właściwe zapytania.' }
-  ];
   const canonical = SITE_URL + '/oferta/';
   const structuredData = JSON.stringify({
     '@context': 'https://schema.org',
@@ -949,7 +1006,7 @@ function renderOfferHub() {
     url: canonical,
     mainEntity: {
       '@type': 'ItemList',
-      itemListElement: services.map(function (item, index) {
+      itemListElement: offerServices.map(function (item, index) {
         return { '@type': 'ListItem', position: index + 1, name: item.title, url: SITE_URL + '/' + item.slug + '/' };
       })
     }
@@ -979,12 +1036,12 @@ function renderOfferHub() {
     '  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>',
     '  <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap" onload="this.onload=null;this.rel=\'stylesheet\'">',
     '  <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap"></noscript>',
-    '  <link rel="stylesheet" href="/oferta.css?v=14">',
+    '  <link rel="stylesheet" href="/oferta.css?v=15">',
     '  <script type="application/ld+json">' + structuredData + '</script>',
     '  <script defer src="/cookie-consent.js?v=2"></script>',
     '  <script defer src="/analytics.js?v=11"></script>',
     '  <script defer src="/oferta.js?v=11"></script>',
-    '  <link rel="stylesheet" href="/assets/quick-call.css?v=2">',
+    '  <link rel="stylesheet" href="/assets/quick-call.css?v=3">',
     '  <script defer src="/assets/quick-call.js?v=2"></script>',
     '</head>',
     '<body>',
@@ -997,7 +1054,7 @@ function renderOfferHub() {
     '  <main id="main">',
     '    <div class="container breadcrumbs" aria-label="Okruszki"><ol><li><a href="/">Strona główna</a></li><li aria-current="page">Oferta</li></ol></div>',
     '    <section class="hero offer-hero"><div class="container"><p class="eyebrow">Oferta i obszar działania</p><h1 class="gradient-text">Strony, aplikacje i obsługa IT</h1><p class="hero-lead">Tworzę strony internetowe i aplikacje, prowadzę kampanie reklamowe i pomagam w codziennej obsłudze IT. Wybierz usługę, żeby poznać zakres i orientacyjne ceny.</p><div class="actions"><a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a><a class="button button-secondary" href="#uslugi">Zobacz usługi</a></div></div></section>',
-    '    <section class="section" id="uslugi"><div class="container"><div class="section-heading"><p class="section-kicker">Oferta</p><h2>W czym mogę pomóc</h2></div><div class="offer-grid">' + services.map(renderHubCard).join('') + '</div></div></section>',
+    '    <section class="section" id="uslugi"><div class="container"><div class="section-heading"><p class="section-kicker">Oferta</p><h2>W czym mogę pomóc</h2></div><div class="offer-grid">' + offerServices.map(renderHubCard).join('') + '</div></div></section>',
     '    <section class="section"><div class="container cta"><p class="section-kicker">Porozmawiajmy</p><h2>Nie wiesz, od której strony zacząć?</h2><p>Opisz cel, obszar działania i najważniejszą usługę. Pomogę dobrać sensowny zakres.</p><div class="actions"><a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a></div></div></section>',
     '  </main>',
     '  <footer class="foot">',

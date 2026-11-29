@@ -25,12 +25,13 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap"></noscript>
-  <link rel="stylesheet" href="/oferta.css?v=14">
+  <link rel="stylesheet" href="/oferta.css?v=15">
+  <link rel="stylesheet" href="/cennik/cennik.css?v=3">
   <script type="application/ld+json">[{"@context":"https://schema.org","@type":"Service","@id":"https://i-janicki.pl/cennik/#service","name":"Cennik stron internetowych i usług IT","description":"Sprawdź orientacyjny cennik usług i-JANICKI. Strony internetowe od 49 zł/mies., aplikacje od 99 zł/mies. Środa Śląska, Miękinia i Wrocław.","url":"https://i-janicki.pl/cennik/","provider":{"@id":"https://i-janicki.pl/#business"},"areaServed":[{"@type":"AdministrativeArea","name":"Środa Śląska"},{"@type":"AdministrativeArea","name":"Miękinia"},{"@type":"AdministrativeArea","name":"Wrocław"},{"@type":"AdministrativeArea","name":"Dolny Śląsk"}]},{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Strona główna","item":"https://i-janicki.pl/"},{"@type":"ListItem","position":2,"name":"Cennik","item":"https://i-janicki.pl/cennik/"}]},{"@context":"https://schema.org","@type":"FAQPage","mainEntity":[{"@type":"Question","name":"Czy podane ceny są cenami końcowymi?","acceptedAnswer":{"@type":"Answer","text":"Nie. To ceny początkowe pokazujące skalę budżetu. Końcowa kwota zależy od zakresu funkcji, treści, integracji i terminu."}},{"@type":"Question","name":"Czy wycena jest płatna?","acceptedAnswer":{"@type":"Answer","text":"Wstępna rozmowa i przygotowanie standardowej propozycji zakresu nie zobowiązują do zakupu. Jeżeli projekt wymaga osobnego, rozbudowanego audytu, zostanie to ustalone wcześniej."}},{"@type":"Question","name":"Czy projekt można podzielić na etapy?","acceptedAnswer":{"@type":"Answer","text":"Tak. W wielu przypadkach warto najpierw uruchomić podstawową wersję, a kolejne funkcje rozwijać na podstawie realnych potrzeb użytkowników."}},{"@type":"Question","name":"Czy hosting i domena są w cenie?","acceptedAnswer":{"@type":"Answer","text":"Zakres zależy od projektu. Koszty usług zewnętrznych, takich jak domena, hosting lub płatne licencje, są zawsze wskazywane osobno przed rozpoczęciem prac."}},{"@type":"Question","name":"Czy wystawiasz dokument sprzedaży?","acceptedAnswer":{"@type":"Answer","text":"Warunki rozliczenia oraz dokumenty ustalamy przed rozpoczęciem realizacji i zapisujemy w zakresie współpracy."}}]}]</script>
   <script defer src="/cookie-consent.js?v=2"></script>
   <script defer src="/analytics.js?v=11"></script>
   <script defer src="/oferta.js?v=11"></script>
-  <link rel="stylesheet" href="/assets/quick-call.css?v=2">
+  <link rel="stylesheet" href="/assets/quick-call.css?v=3">
   <script defer src="/assets/quick-call.js?v=2"></script>
 </head>
 <body>
@@ -57,86 +58,94 @@
       </nav>
     </div>
   </header>
-  <main id="main">
+  <main id="main" class="pricing-page">
     <div class="container breadcrumbs" aria-label="Okruszki"><ol><li><a href="/">Strona główna</a></li><li aria-current="page">Cennik</li></ol></div>
-    <section class="hero">
-      <div class="container hero-grid">
-        <div>
-          <p class="eyebrow">Przejrzyste widełki • indywidualna wycena</p>
-          <h1 class="gradient-text">Cennik stron internetowych i usług IT</h1>
-          <p class="hero-lead">Poznaj ceny początkowe, zanim opiszesz projekt. Każde zlecenie wyceniam indywidualnie, ale od początku wskazuję, co wpływa na budżet i gdzie można uprościć zakres.</p>
-          <div class="actions"><a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a><a class="button button-secondary" href="#zakres">Zobacz zakres</a></div>
+    <section class="pricing-overview" aria-labelledby="pricing-title">
+      <div class="container">
+        <div class="pricing-intro">
+          <div>
+            <h1 id="pricing-title">Cennik stron internetowych i usług IT</h1>
+            <p>To ceny początkowe. Dokładną kwotę podam po ustaleniu zakresu prac.</p>
+          </div>
+          <div class="actions">
+            <a class="button button-primary" href="/kontakt/">Zapytaj o wycenę</a>
+            <a class="text-link" href="#zakres">Zasady wyceny</a>
+          </div>
         </div>
-        <aside class="hero-card" aria-label="Najważniejsze informacje"><p class="hero-card-label">Najważniejsze informacje</p><dl class="facts"><div class="fact"><dt>Strony</dt><dd>od 49 zł/mies.</dd></div>
-              <div class="fact"><dt>Aplikacje</dt><dd>od 99 zł/mies.</dd></div>
-              <div class="fact"><dt>Sieci</dt><dd>od 150 zł/h</dd></div>
-              <div class="fact"><dt>Opieka IT</dt><dd>od 300 zł/mc</dd></div></dl></aside>
+        <ul class="pricing-grid" role="list" aria-label="Ceny początkowe usług">
+          <li class="pricing-card">
+            <h2>Strony internetowe</h2>
+            <p class="pricing-rate"><span class="pricing-amount">od <strong>49&nbsp;zł</strong></span> <span class="pricing-unit">miesięcznie</span></p>
+            <p class="pricing-description">Wizytówka lub portfolio z wersją mobilną i podstawowym SEO.</p>
+            <a class="text-link" href="/oferta/strony-www/">Oferta stron WWW</a>
+          </li>
+          <li class="pricing-card">
+            <h2>Aplikacje</h2>
+            <p class="pricing-rate"><span class="pricing-amount">od <strong>99&nbsp;zł</strong></span> <span class="pricing-unit">miesięcznie</span></p>
+            <p class="pricing-description">Aplikacja webowa, desktopowa lub mobilna tworzona na zamówienie.</p>
+            <a class="text-link" href="/oferta/aplikacje/">Oferta aplikacji</a>
+          </li>
+          <li class="pricing-card">
+            <h2>Sieci i administracja</h2>
+            <p class="pricing-rate"><span class="pricing-amount">od <strong>150&nbsp;zł</strong></span> <span class="pricing-unit">za godzinę</span></p>
+            <p class="pricing-description">Projekt i konfiguracja sieci LAN, Wi-Fi, VPN i zabezpieczeń.</p>
+            <a class="text-link" href="/oferta/sieci/">Oferta sieci</a>
+          </li>
+          <li class="pricing-card">
+            <h2>Opieka IT</h2>
+            <p class="pricing-rate"><span class="pricing-amount">od <strong>300&nbsp;zł</strong></span> <span class="pricing-unit">miesięcznie</span></p>
+            <p class="pricing-description">Bieżące wsparcie, aktualizacje i monitoring w uzgodnionym zakresie.</p>
+            <a class="text-link" href="/oferta/opieka-it/">Oferta opieki IT</a>
+          </li>
+        </ul>
       </div>
     </section>
-    <section class="section section-muted">
-      <div class="container">
-        <div class="section-heading"><p class="section-kicker">Dlaczego warto</p><h2>Od czego zależy cena strony?</h2><p>Dwie podobnie wyglądające strony mogą wymagać zupełnie innego nakładu pracy. Największe znaczenie mają zakres treści, funkcje oraz stopień indywidualnego dopasowania.</p></div>
-        <div class="cards"><article class="card"><span class="card-number">01</span><h3>Liczba podstron i treści</h3><p>Strona główna z kilkoma sekcjami kosztuje mniej niż serwis z osobnymi usługami, realizacjami, poradnikami i wersjami językowymi.</p></article>
-          <article class="card"><span class="card-number">02</span><h3>Funkcje oraz integracje</h3><p>Formularze, panele, logowanie, płatności, zewnętrzne API lub automatyzacje zwiększają zakres projektu i czas testów.</p></article>
-          <article class="card"><span class="card-number">03</span><h3>Materiały i projekt</h3><p>Na cenę wpływa również gotowość tekstów, zdjęć, identyfikacji wizualnej oraz liczba przygotowywanych wariantów.</p></article></div>
+    <section class="section section-muted" id="zakres" aria-labelledby="pricing-scope-title">
+      <div class="container pricing-details">
+        <div>
+          <h2 id="pricing-scope-title">Od czego zależy cena?</h2>
+          <dl class="pricing-scope">
+            <div><dt>Zakres prac</dt><dd>Cel projektu, liczba podstron lub ekranów, wygląd, animacje i zakres SEO.</dd></div>
+            <div><dt>Materiały i funkcje</dt><dd>Gotowość tekstów i zdjęć oraz dodatkowe funkcje, np. formularze, płatności i integracje.</dd></div>
+            <div><dt>Termin i wsparcie</dt><dd>Termin realizacji oraz zakres opieki po uruchomieniu.</dd></div>
+          </dl>
+        </div>
+        <div>
+          <h2>Jak wygląda wycena?</h2>
+          <ol class="pricing-steps">
+            <li><strong>Opisujesz potrzebę</strong><p>Napisz, czym zajmuje się Twoja firma i jakiej usługi potrzebujesz.</p></li>
+            <li><strong>Ustalamy zakres</strong><p>Dopytam o szczegóły, które wpływają na cenę.</p></li>
+            <li><strong>Otrzymujesz propozycję</strong><p>Przedstawiam zakres, harmonogram i koszt. Decyzja o współpracy należy do Ciebie.</p></li>
+          </ol>
+        </div>
       </div>
     </section>
-    <section class="section" id="zakres">
-      <div class="container scope-grid">
-        <div class="section-heading"><p class="section-kicker">Zakres</p><h2>Co ustalam przed podaniem końcowej ceny</h2><p>Krótka rozmowa pozwala oddzielić funkcje potrzebne od tych, które można bezpiecznie odłożyć na kolejny etap.</p></div>
-        <div class="scope-panel"><ul class="check-list"><li>Cel strony i rodzaj odbiorcy</li>
-              <li>Planowana liczba podstron</li>
-              <li>Zakres dostarczonych materiałów</li>
-              <li>Formularze, integracje i funkcje dodatkowe</li>
-              <li>Wymagania dotyczące wyglądu i animacji</li>
-              <li>Treści lokalne oraz zakres SEO</li>
-              <li>Termin realizacji</li>
-              <li>Zakres wsparcia po publikacji</li></ul></div>
-      </div>
-    </section>
-    <section class="section section-muted">
-      <div class="container">
-        <div class="section-heading"><p class="section-kicker">Proces</p><h2>Jak wygląda wycena</h2></div>
-        <ol class="process-list"><li><span class="section-kicker">01</span><strong>Opisujesz potrzebę</strong><p>Wystarczy krótko napisać, czym zajmuje się firma i czego oczekujesz od strony lub usługi.</p></li>
-          <li><span class="section-kicker">02</span><strong>Doprecyzowuję zakres</strong><p>Zadaję pytania o funkcje, materiały, termin i elementy, które mają największe znaczenie.</p></li>
-          <li><span class="section-kicker">03</span><strong>Otrzymujesz propozycję</strong><p>Przedstawiam zakres oraz orientacyjny harmonogram i koszt realizacji.</p></li>
-          <li><span class="section-kicker">04</span><strong>Podejmujesz decyzję</strong><p>Wycena nie zobowiązuje do rozpoczęcia współpracy. Zakres możemy także podzielić na etapy.</p></li></ol>
-      </div>
-    </section>
-    <section class="section">
-      <div class="container local-grid">
-        <div class="local-copy"><p class="section-kicker">Lokalnie</p><h2>Wycena dla firm z Dolnego Śląska i całej Polski</h2><p>Lokalizacja nie podnosi ceny projektu internetowego. Firmy ze Środy Śląskiej, Miękini i Wrocławia obsługuję lokalnie, a większość ustaleń możemy przeprowadzić również zdalnie.</p>
-            <p>Najpierw dobieramy rozwiązanie do celu i budżetu. Jeżeli prostsza wersja wystarczy, powiem o tym wprost.</p></div>
-        <aside class="local-panel"><strong>Wycena bez zobowiązań</strong><p>Napisz, jaki efekt chcesz osiągnąć. Otrzymasz propozycję zakresu dopasowaną do firmy, a nie automatyczny pakiet.</p><div class="area-tags"><span>Środa Śląska</span><span>Miękinia</span><span>Wrocław</span><span>Realizacja zdalna</span></div></aside>
-      </div>
-    </section>
-    <section class="section section-muted">
-      <div class="container">
-        <div class="section-heading"><p class="section-kicker">Koszt</p><h2>Orientacyjne ceny usług</h2><p>Podane kwoty są cenami początkowymi. Dokładna wycena powstaje po ustaleniu zakresu, dzięki czemu wiadomo, jakie prace obejmuje budżet.</p></div>
-        <div class="price-grid"><article class="price-card"><h3>Strona internetowa</h3><p class="price">od 49 zł/mies.</p><p>Strona wizytówkowa lub portfolio, responsywna i przygotowana pod podstawowe działania SEO.</p></article>
-          <article class="price-card"><h3>Aplikacja na zamówienie</h3><p class="price">od 99 zł/mies.</p><p>Aplikacja webowa, desktopowa lub mobilna z logiką biznesową, integracjami i bazą danych.</p></article>
-          <article class="price-card"><h3>Sieć i administracja</h3><p class="price">od 150 zł/h</p><p>Projekt, konfiguracja LAN/Wi-Fi, VPN, urządzeń sieciowych i zabezpieczeń.</p></article>
-          <article class="price-card"><h3>Opieka IT</h3><p class="price">od 300 zł/mc</p><p>Bieżące wsparcie, aktualizacje i monitoring w uzgodnionym zakresie.</p></article></div>
-      </div>
-    </section>
-    <section class="section">
-      <div class="container">
-        <div class="section-heading"><p class="section-kicker">FAQ</p><h2>Najczęściej zadawane pytania</h2></div>
-        <div class="faq"><details><summary>Czy podane ceny są cenami końcowymi?</summary><p>Nie. To ceny początkowe pokazujące skalę budżetu. Końcowa kwota zależy od zakresu funkcji, treści, integracji i terminu.</p></details>
+    <section class="section" aria-labelledby="pricing-faq-title">
+      <div class="container pricing-help">
+        <div>
+          <h2 id="pricing-faq-title">Pytania o ceny i rozliczenia</h2>
+          <div class="faq"><details><summary>Czy podane ceny są cenami końcowymi?</summary><p>Nie. To ceny początkowe pokazujące skalę budżetu. Końcowa kwota zależy od zakresu funkcji, treści, integracji i terminu.</p></details>
           <details><summary>Czy wycena jest płatna?</summary><p>Wstępna rozmowa i przygotowanie standardowej propozycji zakresu nie zobowiązują do zakupu. Jeżeli projekt wymaga osobnego, rozbudowanego audytu, zostanie to ustalone wcześniej.</p></details>
           <details><summary>Czy projekt można podzielić na etapy?</summary><p>Tak. W wielu przypadkach warto najpierw uruchomić podstawową wersję, a kolejne funkcje rozwijać na podstawie realnych potrzeb użytkowników.</p></details>
           <details><summary>Czy hosting i domena są w cenie?</summary><p>Zakres zależy od projektu. Koszty usług zewnętrznych, takich jak domena, hosting lub płatne licencje, są zawsze wskazywane osobno przed rozpoczęciem prac.</p></details>
           <details><summary>Czy wystawiasz dokument sprzedaży?</summary><p>Warunki rozliczenia oraz dokumenty ustalamy przed rozpoczęciem realizacji i zapisujemy w zakresie współpracy.</p></details></div>
+        </div>
+        <div class="pricing-contact">
+          <h2>Potrzebujesz wyceny?</h2>
+          <p>Opisz w kilku zdaniach, czego potrzebuje Twoja firma.</p>
+          <a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a>
+        </div>
       </div>
     </section>
-    <section class="section">
-      <div class="container cta"><p class="section-kicker">Porozmawiajmy</p><h2>Opisz krótko, czego potrzebuje Twoja firma</h2><p>Napisz, czego potrzebujesz. Ustalimy zakres prac i przygotuję wycenę.</p><div class="actions"><a class="button button-primary" href="/kontakt/">Przejdź do kontaktu</a></div></div>
-    </section>
-    <section class="section section-muted">
-      <div class="container"><div class="section-heading"><p class="section-kicker">Powiązane usługi</p><h2>Sprawdź także</h2></div><nav class="related-links" aria-label="Powiązane usługi"><a href="/kampanie-reklamowe/">Kampanie reklamowe Google Ads <span aria-hidden="true">→</span></a>
-          <a href="/lokalizacje/sroda-slaska/">Strony WWW — Środa Śląska <span aria-hidden="true">→</span></a>
-          <a href="/lokalizacje/miekinia-lutynia/">Strony WWW — Miękinia i Lutynia <span aria-hidden="true">→</span></a>
-          <a href="/lokalizacje/wroclaw/">Strony WWW — Wrocław <span aria-hidden="true">→</span></a></nav></div>
+    <section class="section section-muted" aria-labelledby="pricing-area-title">
+      <div class="container pricing-area">
+        <h2 id="pricing-area-title">Usługi lokalnie i zdalnie</h2>
+        <p>Obsługuję firmy ze Środy Śląskiej, Miękini i Wrocławia. Projekty internetowe realizuję również zdalnie dla firm z całej Polski, na tych samych zasadach cenowych.</p>
+        <nav class="related-links" aria-label="Powiązane usługi"><a href="/kampanie-reklamowe/">Kampanie reklamowe Google Ads</a>
+          <a href="/lokalizacje/sroda-slaska/">Strony WWW — Środa Śląska</a>
+          <a href="/lokalizacje/miekinia-lutynia/">Strony WWW — Miękinia i Lutynia</a>
+          <a href="/lokalizacje/wroclaw/">Strony WWW — Wrocław</a></nav>
+      </div>
     </section>
   </main>
   <footer class="foot">

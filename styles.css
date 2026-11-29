@@ -1424,12 +1424,18 @@ html[data-theme="light"] .foot-docs {
 .ijanicki-consent-overlay {
   position: fixed; inset: 0; z-index: 500;
   display: flex; align-items: flex-end; justify-content: center;
-  padding: 16px; pointer-events: none;
+  padding: 16px; pointer-events: auto;
   background: rgba(0,0,0,0.5); backdrop-filter: blur(4px);
 }
 .ijanicki-consent-overlay[aria-hidden="false"] { animation: fade-in 0.25s ease; }
+body:has(#cookieOverlay:not([hidden])) .stage,
+body:has(#cookieOverlay:not([hidden])) .stage-content,
+body:has(#cookieOverlay:not([hidden])) .stage-bot .panel {
+  overflow: hidden !important;
+}
 .ijanicki-consent-panel {
   width: min(600px, 96vw); background: var(--bg-1); pointer-events: auto;
+  max-height: calc(100dvh - 32px); overflow-y: auto; overscroll-behavior: contain;
   border: 1px solid var(--border);
   border-radius: 20px; padding: 24px;
   box-shadow: 0 -10px 60px rgba(0,0,0,0.6), var(--shadow-neon);
@@ -1438,6 +1444,8 @@ html[data-theme="light"] .foot-docs {
 .ijanicki-consent-panel--embedded {
   width: 100%;
   max-width: none;
+  max-height: none;
+  overflow: visible;
   box-sizing: border-box;
   border: none;
   background: none;

@@ -809,7 +809,10 @@ function initGlobalClick() {
   document.addEventListener('keydown', e => {
     if (e.key !== 'Escape') return;
     if (dom.docOverlay && !dom.docOverlay.hidden) { closeDoc(); return; }
-    if (dom.cookieOverlay && !dom.cookieOverlay.hidden) { closeCookiePanel(); return; }
+    if (dom.cookieOverlay && !dom.cookieOverlay.hidden) {
+      if (localStorage.getItem(LS.COOKIE_DECISION)) closeCookiePanel();
+      return;
+    }
     if (dom.modalRoot && !dom.modalRoot.hidden)         { closeModal();       return; }
   });
 

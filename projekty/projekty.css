@@ -1,10 +1,13 @@
 .projects-hero { padding-bottom: 32px; }
 .projects-section { padding-top: 0; border: 0; background: transparent; }
-.projects-grid { display: grid; grid-template-columns: minmax(0, 1fr); max-width: 640px; gap: 24px; }
+.projects-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; }
 .project-card { display: flex; min-width: 0; flex-direction: column; overflow: hidden; color: var(--text); background: var(--surface); border: 1px solid var(--border); border-radius: 16px; text-decoration: none; transition: border-color 180ms ease, transform 180ms ease; }
 .project-card:hover { border-color: var(--cyan); transform: translateY(-4px); }
 .project-preview { position: relative; overflow: hidden; aspect-ratio: 16 / 10; background: #10131c; border-bottom: 1px solid var(--border); }
 .project-preview > img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.project-preview-law { background: #2d2c2c; }
+.project-preview-law > img { object-position: left 33%; }
+.project-preview-law > .project-preview-logo { position: absolute; top: 50%; left: 2%; width: 47%; height: auto; transform: translateY(-50%); filter: brightness(0) invert(.88) sepia(.28); }
 .project-details { display: flex; flex: 1; flex-direction: column; align-items: flex-start; padding: 24px; }
 .project-type { margin-bottom: 12px; color: var(--cyan); font-family: "JetBrains Mono", monospace; font-size: .7rem; letter-spacing: .08em; text-transform: uppercase; }
 .project-details h2 { margin-bottom: 12px; font-size: 1.3rem; }

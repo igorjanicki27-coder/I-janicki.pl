@@ -24,6 +24,7 @@
   const nav = document.querySelector('[data-nav]');
   const cookieOverlay = document.getElementById('cookieOverlay');
   const cookieButton = document.getElementById('cookieFootBtn');
+  let cookieScrollPosition = null;
 
   function initTutorialReturnButton() {
     let shouldShow = false;
@@ -238,7 +239,7 @@
   }
 
   function renderBanner() {
-    return '<div class="cookie-panel" data-cookie-view="banner">' +
+    return '<div class="cookie-panel" tabindex="-1" data-cookie-view="banner">' +
       '<div class="cookie-header"><span class="cookie-icon" aria-hidden="true">🍪</span><h2>Pliki cookie</h2></div>' +
       '<p class="cookie-banner-text">Ta strona korzysta z niezbędnych plików cookies oraz — za Twoją zgodą — z cookies analitycznych, marketingowych i zewnętrznych. Możesz zaakceptować wszystkie, odrzucić opcjonalne albo dostosować ustawienia. <a href="/dokumenty/polityka-prywatnosci.html">Więcej informacji</a>.</p>' +
       '<div class="cookie-banner-actions">' +
@@ -250,7 +251,7 @@
   }
 
   function renderSettings() {
-    return '<div class="cookie-panel" data-cookie-view="settings">' +
+    return '<div class="cookie-panel" tabindex="-1" data-cookie-view="settings">' +
       '<div class="cookie-header"><span class="cookie-icon" aria-hidden="true">🍪</span><h2>Ustawienia plików cookie</h2></div>' +
       '<div class="cookie-categories">' +
         categoryRow('essential', 'Niezbędne', 'Techniczne cookies potrzebne do działania strony, bezpieczeństwa i zapamiętania zgód przez 12 miesięcy od ostatniego zapisania wyboru.', true, true) +
@@ -274,12 +275,17 @@
 
   function showCookiePanel(view) {
     if (!cookieOverlay) return;
+    if (!cookieScrollPosition) {
+      cookieScrollPosition = { left: window.scrollX, top: window.scrollY };
+      document.documentElement.style.setProperty('--cookie-scroll-top', -window.scrollY + 'px');
+      document.documentElement.classList.add('cookie-scroll-locked');
+    }
     cookieOverlay.innerHTML = view === 'settings' ? renderSettings() : renderBanner();
     cookieOverlay.hidden = false;
     cookieOverlay.setAttribute('aria-hidden', 'false');
     requestAnimationFrame(function () {
-      const firstButton = cookieOverlay.querySelector('button');
-      if (firstButton) firstButton.focus();
+      const panel = cookieOverlay.querySelector('.cookie-panel');
+      if (panel) panel.focus({ preventScroll: true });
     });
   }
 
@@ -288,7 +294,13 @@
     cookieOverlay.hidden = true;
     cookieOverlay.setAttribute('aria-hidden', 'true');
     cookieOverlay.innerHTML = '';
-    if (cookieButton) cookieButton.focus();
+    if (cookieScrollPosition) {
+      document.documentElement.classList.remove('cookie-scroll-locked');
+      document.documentElement.style.removeProperty('--cookie-scroll-top');
+      window.scrollTo({ ...cookieScrollPosition, behavior: 'instant' });
+      cookieScrollPosition = null;
+    }
+    if (cookieButton) cookieButton.focus({ preventScroll: true });
   }
 
   function decideAll(accept) {

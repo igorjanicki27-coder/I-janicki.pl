@@ -30,6 +30,9 @@ function browser(initial = {}) {
   const writes = [];
   const cookies = [];
   const nodes = new Map();
+  const rootClasses = new Set();
+  const rootStyles = new Map();
+  const scrolls = [];
   let uuid = 0;
   const localStorage = storage(initial);
   const sessionStorage = storage();
@@ -38,6 +41,18 @@ function browser(initial = {}) {
     static now() { return clock; }
   }
   const document = {
+    documentElement: {
+      classList: {
+        add: name => rootClasses.add(name),
+        remove: name => rootClasses.delete(name),
+        contains: name => rootClasses.has(name),
+      },
+      style: {
+        setProperty: (name, value) => rootStyles.set(name, value),
+        removeProperty: name => rootStyles.delete(name),
+        getPropertyValue: name => rootStyles.get(name) || '',
+      },
+    },
     addEventListener: (name, listener) => domListeners.set(name, listener),
     querySelector: () => null,
     querySelectorAll: () => [],
@@ -49,6 +64,12 @@ function browser(initial = {}) {
   };
   const window = {
     localStorage, sessionStorage, document,
+    scrollX: 0, scrollY: 0,
+    scrollTo(options) {
+      scrolls.push(options);
+      this.scrollX = options.left;
+      this.scrollY = options.top;
+    },
     location: { hostname: 'i-janicki.pl', pathname: '/dokumenty/', origin: 'https://i-janicki.pl' },
     Event: class { constructor(type) { this.type = type; } },
     addEventListener(name, listener) {
@@ -64,7 +85,7 @@ function browser(initial = {}) {
     fetch: async (url, options) => { writes.push({ url, record: JSON.parse(options.body) }); return { ok: true }; },
   });
   vm.runInContext(source('cookie-consent.js'), context);
-  return { context, window, localStorage, sessionStorage, timers, writes, cookies, nodes,
+  return { context, window, localStorage, sessionStorage, timers, writes, cookies, nodes, domListeners, scrolls,
     advanceTo: value => { clock = Date.parse(value); },
   };
 }
@@ -172,6 +193,43 @@ test('subpage choices keep separate evidence while updating the current browser 
   assert.notEqual(page.writes[0].url, page.writes[1].url);
   assert.equal(page.localStorage.getItem(prefix + 'consent_id'), page.writes[1].record.consent_id);
 });
+
+for (const action of ['all', 'reject', 'save']) {
+  test(`subpage freezes the background through settings and restores its position after ${action}`, () => {
+    const page = browser();
+    page.window.scrollY = 640;
+    vm.runInContext(source('analytics.js'), page.context);
+    let click;
+    const overlay = {
+      hidden: true,
+      addEventListener(name, listener) { if (name === 'click') click = listener; },
+      setAttribute() {}, querySelector: () => null,
+    };
+    page.nodes.set('cookieOverlay', overlay);
+    vm.runInContext(source('oferta.js'), page.context);
+    const root = page.window.document.documentElement;
+    assert.equal(overlay.hidden, false);
+    assert.equal(root.classList.contains('cookie-scroll-locked'), true);
+    assert.equal(root.style.getPropertyValue('--cookie-scroll-top'), '-640px');
+    page.domListeners.get('keydown')({ key: 'Escape' });
+    assert.equal(overlay.hidden, false);
+    page.window.scrollY = 0;
+    click({ target: { closest: () => ({ dataset: { cookieAction: 'settings' } }) } });
+    assert.equal(root.classList.contains('cookie-scroll-locked'), true);
+    assert.equal(root.style.getPropertyValue('--cookie-scroll-top'), '-640px');
+    assert.equal(page.scrolls.length, 0);
+    click({ target: { closest: () => ({ dataset: { cookieAction: action } }) } });
+    assert.equal(overlay.hidden, true);
+    assert.equal(root.classList.contains('cookie-scroll-locked'), false);
+    assert.equal(root.style.getPropertyValue('--cookie-scroll-top'), '');
+    assert.equal(page.window.scrollY, 640);
+    assert.equal(page.scrolls.length, 1);
+    assert.equal(page.scrolls[0].behavior, 'instant');
+    page.window.dispatchEvent(new page.window.Event('ijanicki:consent-expired'));
+    assert.equal(overlay.hidden, false);
+    assert.equal(root.classList.contains('cookie-scroll-locked'), true);
+  });
+}
 
 test('cleanup deletes evidence three years after expiry and protects concurrent changes', async () => {
   const expired = { updated_at: '2022-10-09T12:00:00.000Z' };

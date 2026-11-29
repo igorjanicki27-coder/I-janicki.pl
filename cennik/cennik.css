@@ -1,0 +1,241 @@
+.pricing-page {
+  font-size: 1rem;
+}
+
+.pricing-overview {
+  padding-block: clamp(1.25rem, 4vw, 3rem) clamp(2rem, 5vw, 3.5rem);
+}
+
+.pricing-intro {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 1rem 2rem;
+  margin-bottom: 1.75rem;
+}
+
+.pricing-intro h1 {
+  max-width: 22ch;
+  margin-bottom: .75rem;
+  font-family: inherit;
+  font-size: clamp(1.875rem, 5vw, 3rem);
+  font-weight: 800;
+  line-height: 1.12;
+  letter-spacing: -.04em;
+}
+
+.pricing-intro p {
+  max-width: 55ch;
+  margin: 0;
+  color: var(--text-soft);
+}
+
+.pricing-intro .actions {
+  align-items: center;
+  gap: .25rem 1rem;
+}
+
+.pricing-page .button-primary {
+  color: #fff;
+  background: #6940cf;
+  border-color: #9b7bf4;
+  font-size: .9375rem;
+}
+
+.pricing-page .button-primary:hover {
+  background: #7950e0;
+  border-color: #c0aaff;
+}
+
+.pricing-page .text-link {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: .9375rem;
+  text-decoration: none;
+}
+
+.pricing-page .text-link:hover {
+  color: #8cdeff;
+}
+
+.pricing-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: .875rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.pricing-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding: 1.25rem 1.25rem .75rem;
+  border: 1px solid #39324f;
+  border-top-color: #67548b;
+  border-radius: var(--radius);
+  background: linear-gradient(155deg, #1a1629, #101421 75%);
+}
+
+.pricing-card h2 {
+  margin-bottom: .875rem;
+  font-size: 1.0625rem;
+  line-height: 1.35;
+  letter-spacing: -.015em;
+  text-wrap: initial;
+}
+
+.pricing-rate {
+  display: flex;
+  flex-direction: column;
+  gap: .25rem;
+  margin-bottom: .875rem;
+  line-height: 1.3;
+}
+
+.pricing-amount {
+  display: inline-flex;
+  align-items: baseline;
+  gap: .375rem;
+  color: var(--text-soft);
+  font-size: .9375rem;
+}
+
+.pricing-amount strong {
+  color: #f3f1ff;
+  font-size: clamp(2rem, 3.5vw, 2.5rem);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.05;
+  letter-spacing: -.04em;
+}
+
+.pricing-unit {
+  color: var(--text-soft);
+  font-size: .9375rem;
+}
+
+.pricing-description {
+  margin-bottom: .5rem;
+  color: var(--text-soft);
+  line-height: 1.55;
+}
+
+.pricing-card .text-link {
+  margin-top: auto;
+}
+
+.pricing-details,
+.pricing-help {
+  display: grid;
+  gap: 2rem clamp(2rem, 7vw, 5rem);
+}
+
+.pricing-details {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+}
+
+.pricing-help {
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+}
+
+.pricing-scope,
+.pricing-steps {
+  display: grid;
+  gap: .875rem;
+  margin: 0;
+}
+
+.pricing-steps {
+  padding-inline-start: 1.5rem;
+}
+
+.pricing-steps li::marker {
+  color: var(--cyan);
+  font-weight: 700;
+}
+
+.pricing-scope dt {
+  font-weight: 700;
+}
+
+.pricing-scope dd,
+.pricing-steps p {
+  margin: .125rem 0 0;
+  color: var(--text-soft);
+}
+
+.pricing-contact {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  padding: clamp(1.25rem, 3vw, 1.75rem);
+  border: 1px solid #514273;
+  border-radius: var(--radius);
+  background: #181427;
+}
+
+.pricing-contact h2 {
+  margin-bottom: .375rem;
+}
+
+.pricing-contact p,
+.pricing-area p {
+  color: var(--text-soft);
+}
+
+.pricing-area p {
+  max-width: 65ch;
+}
+
+.pricing-area .related-links {
+  gap: .25rem 1.5rem;
+}
+
+.pricing-area .related-links a {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  font-size: .9375rem;
+}
+
+@media (max-width: 940px) {
+  .pricing-intro {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pricing-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 620px) {
+  .pricing-grid,
+  .pricing-details,
+  .pricing-help {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .pricing-card {
+    padding: 1rem 1.125rem .5rem;
+  }
+
+  .pricing-card h2 {
+    margin-bottom: .5rem;
+  }
+
+  .pricing-rate {
+    flex-flow: row wrap;
+    align-items: baseline;
+    gap: .375rem .5rem;
+    margin-bottom: .5rem;
+  }
+
+  .pricing-area .related-links {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

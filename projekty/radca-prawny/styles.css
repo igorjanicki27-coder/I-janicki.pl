@@ -3,8 +3,8 @@
   --sans: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --serif: Georgia, "Times New Roman", serif;
   --gutter: clamp(22px, 5vw, 80px);
-  --quick-call-size: clamp(52px, 6vw, 60px);
-  --quick-call-offset: clamp(16px, 3vw, 24px);
+  --contact-action-size: clamp(52px, 6vw, 60px);
+  --contact-action-gap: clamp(16px, 3vw, 24px);
   --footer-row-height: 34px;
   --footer-height: calc(var(--footer-row-height) + 1px + env(safe-area-inset-bottom, 0px));
   --header-surface: #1e211f;
@@ -12,7 +12,6 @@
   --page-edge: #2d2c2c;
   --paper: #f3efe5; --ink: #252b30;
   --dark: #182126; --on-dark: #f6f0e4; --gold: #e8c694;
-  --logo-light: #f6eddc; /* Solid color produced by the .brand-logo-light filter. */
 }
 * { box-sizing: border-box; }
 html, body { background-color: var(--page-edge); }
@@ -275,12 +274,12 @@ a:focus-visible, .nav-dropdown summary:focus-visible, .nav-toggle:focus-visible 
 }
 .practice-arrow:focus-visible { color: var(--on-dark); }
 .practice-arrow:focus-visible svg { transform: translate(3px, -3px); }
-:is(.page-header, .page-footer, .section-panel, .location-list > li, .quick-call) {
+:is(.page-header, .page-footer, .section-panel, .location-list > li) {
   background: rgb(16 20 23 / var(--glass-opacity, 42%));
 }
 :is(.page-header, .page-footer) { --glass-opacity: 75%; }
 @supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
-  :is(.page-header, .page-footer, .section-panel, .location-list > li, .quick-call) {
+  :is(.page-header, .page-footer, .section-panel, .location-list > li) {
     -webkit-backdrop-filter: blur(24px) saturate(120%);
     backdrop-filter: blur(24px) saturate(120%);
   }
@@ -473,74 +472,9 @@ a:focus-visible, .nav-dropdown summary:focus-visible, .nav-toggle:focus-visible 
 #kontakt {
   padding-block-end: max(
     clamp(72px, 9vw, 132px),
-    calc(var(--footer-height) + var(--quick-call-size) + var(--quick-call-offset) + 12px)
+    calc(var(--footer-height) + var(--contact-action-size) + var(--contact-action-gap) + 12px)
   );
 }
-/* The footer overlays the end of the contact section. The phone stops above the footer. */
-.quick-call-dock {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
-  height: 0;
-  margin-block-start: calc(-1 * var(--footer-height));
-}
-
-.quick-call {
-  --offset: var(--quick-call-offset);
-  --right-offset: calc(var(--offset) + env(safe-area-inset-right, 0px));
-  --online-color: #86e2a3;
-  position: absolute;
-  right: var(--right-offset);
-  bottom: calc(var(--offset) + env(safe-area-inset-bottom, 0px));
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  width: var(--quick-call-size);
-  height: var(--quick-call-size);
-  overflow: hidden;
-  padding: 0;
-  border: 1px solid var(--logo-light);
-  border-radius: 999px;
-  color: var(--gold);
-  box-shadow: 0 4px 16px #18212659;
-  transform-origin: right bottom;
-  transition: width .36s cubic-bezier(.2, .75, .25, 1);
-}
-.quick-call svg {
-  flex: 0 0 24px;
-  width: 24px;
-  height: 24px;
-  margin-inline: calc((var(--quick-call-size) - 26px) / 2);
-}
-.quick-call.is-open svg { color: var(--online-color); }
-.quick-call-message {
-  position: absolute;
-  inset-inline: 16px var(--quick-call-size);
-  display: grid;
-  gap: 2px;
-  color: var(--on-dark);
-  font: 400 .875rem/1.15 var(--sans);
-  text-align: left;
-  opacity: 0;
-  visibility: hidden;
-  transition: opacity .12s ease, visibility .12s;
-}
-.quick-call-message strong { color: var(--gold); }
-.quick-call-online { color: var(--online-color); }
-.quick-call.is-expanded {
-  width: min(16rem, calc(100% - var(--right-offset) - var(--offset) - env(safe-area-inset-left, 0px)));
-  animation: quick-call-pulse .44s ease-out;
-}
-.quick-call.is-expanded .quick-call-message {
-  opacity: 1;
-  visibility: visible;
-  transition-delay: .19s;
-}
-@keyframes quick-call-pulse {
-  0%, 100% { transform: scale(1); }
-  55% { transform: scale(1.045); }
-}
-
 @media (max-width: 620px) {
   .page-header { --mobile-header-height: 64px; }
   .page-header.is-menu-open { z-index: 3; }
@@ -630,7 +564,7 @@ a:focus-visible, .nav-dropdown summary:focus-visible, .nav-toggle:focus-visible 
     min-height: 100svh;
     scroll-margin-top: 0;
     padding-block: clamp(84px, 10svh, 116px)
-      calc(var(--footer-height) + var(--quick-call-size) + var(--quick-call-offset) + 8px);
+      calc(var(--footer-height) + var(--contact-action-size) + var(--contact-action-gap) + 8px);
   }
   #kontakt > .photo-content {
     display: grid;
@@ -673,6 +607,4 @@ a:focus-visible, .nav-dropdown summary:focus-visible, .nav-toggle:focus-visible 
   .practice-arrow:is(:hover, :focus-visible) svg { transform: none; }
   .page-header { transition: none; }
   .hero-logo { animation: none; }
-  .quick-call, .quick-call-message { transition: none; }
-  .quick-call.is-expanded { animation: none; }
 }

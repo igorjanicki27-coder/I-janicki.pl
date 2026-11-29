@@ -282,12 +282,12 @@ function renderShellHead({ title, description, canonical, structuredData, type =
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="preload" as="style" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap" onload="this.onload=null;this.rel='stylesheet'">
   <noscript><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700;800&amp;family=JetBrains+Mono:wght@700&amp;family=Orbitron:wght@700;800&amp;display=swap"></noscript>
-  <link rel="stylesheet" href="/oferta.css?v=14">
+  <link rel="stylesheet" href="/oferta.css?v=15">
   <link rel="stylesheet" href="/blog.css?v=2">
   <script type="application/ld+json">${JSON.stringify(structuredData).replaceAll('<', '\\u003c')}</script>
   <script defer src="/cookie-consent.js?v=2"></script>
   <script defer src="/analytics.js?v=11"></script>
-  <link rel="stylesheet" href="/assets/quick-call.css?v=2">
+  <link rel="stylesheet" href="/assets/quick-call.css?v=3">
   <script defer src="/assets/quick-call.js?v=2"></script>
   <script defer src="/oferta.js?v=11"></script>`;
 }

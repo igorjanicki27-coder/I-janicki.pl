@@ -112,24 +112,21 @@ html[data-theme="light"] .ijanicki-quick-call {
 
 body:has(> .tutorial-return-button:not([hidden])) {
   --tutorial-action-edge: calc(40px + env(safe-area-inset-bottom));
-  --tutorial-action-height: 56px;
-  --tutorial-return-width: 144px;
+  --tutorial-return-width: 156px;
 }
 
 body:has(> .ijanicki-quick-call) > .tutorial-return-button {
   bottom: var(--tutorial-action-edge);
   width: var(--tutorial-return-width);
-  height: var(--tutorial-action-height);
 }
 
 body:has(> .tutorial-return-button:not([hidden])) > .ijanicki-quick-call {
-  --quick-call-size: var(--tutorial-action-height);
   bottom: var(--tutorial-action-edge);
 }
 
 @media (max-width: 680px) {
   body:has(> .tutorial-return-button:not([hidden])) {
-    --tutorial-return-width: clamp(88px, 30vw, 144px);
+    --tutorial-return-width: clamp(96px, 33vw, 156px);
   }
 
   body:has(> .ijanicki-quick-call) > .tutorial-return-button {

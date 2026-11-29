@@ -7,7 +7,6 @@ import {
   INITIAL_REVIEWS, 
   INITIAL_STORIES 
 } from './types';
-import { Phone } from 'lucide-react';
 import Navbar from './components/Navbar';
 import Hero from './components/Hero';
 import Collection from './components/Collection';
@@ -172,16 +171,6 @@ export default function App() {
         onClose={() => setContactOpen(false)} 
         initialCarName={activeVehicle ? `${activeVehicle.brand} ${activeVehicle.model}` : ''}
       />
-
-      {/* 9. Floating Contact Action Button */}
-      <button
-        id="floating-contact-btn"
-        onClick={() => setContactOpen(true)}
-        className="fixed bottom-6 right-6 z-40 p-4 rounded-full bg-black/20 backdrop-blur-xl text-white shadow-2xl transition-all hover:scale-110 active:scale-95 duration-300 cursor-pointer border border-white/30 hover:border-white/60 flex items-center justify-center animate-jump-once focus:outline-none focus-visible:outline-none"
-        title="Skontaktuj się z nami"
-      >
-        <Phone className="w-5 h-5 text-white" />
-      </button>
 
     </div>
   );
