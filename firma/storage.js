@@ -1,3 +1,4 @@
+import { SETTLEMENT_START_DATE } from './receivables.mjs?v=2';
 import { ensureFirmyAdminSession, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=20';
 import {
   normalizeCompensationPayments,
@@ -191,6 +192,7 @@ function normalizeFirm(firm) {
 
   return {
     id: firm.id,
+    settlementStartDate: SETTLEMENT_START_DATE,
     name: firm.name || '',
     displayName: firm.displayName || '',
     isOwnFirm: firm.isOwnFirm === true,

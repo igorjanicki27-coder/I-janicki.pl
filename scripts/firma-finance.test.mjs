@@ -5,7 +5,7 @@ import { financeInvoiceGroups, financeSummary } from '../firma/finance-summary.m
 import { summarizeOwnInvoices } from '../firma/own-invoices.mjs';
 import { compensationPeriodRange, compensationWeekKey, getCompensationPayments, normalizeCompensationSchedule } from '../firma/compensation-reminders.mjs';
 
-test('own invoice totals follow issue dates and calendar quarters and exclude external and cancelled invoices', () => {
+test('own invoice totals follow issue dates and calendar quarters and exclude external, cancelled and zero-accounting invoices', () => {
   const invoice = (issueDate, amount, options = {}) => ({ kind: 'own', status: 'issued', issueDate, amount, ...options });
   const invoices = [
     invoice('2026-07-12', 100.15, { status: 'paid', month: '2026-06' }),
@@ -17,7 +17,7 @@ test('own invoice totals follow issue dates and calendar quarters and exclude ex
     invoice('', 50, { recordedDate: '2026-07-03', skipAccounting: true }),
   ];
   const result = summarizeOwnInvoices([{ invoices: invoices.slice(0, 3) }, { invoices: invoices.slice(3) }], '2026-07-12');
-  assert.deepEqual(result.totals, { month: 15015, quarter: 35035, year: 65065, all: 105105 });
+  assert.deepEqual(result.totals, { month: 10015, quarter: 30035, year: 60065, all: 100105 });
   assert.equal(result.entries.length, 5);
   assert.deepEqual(summarizeOwnInvoices([], '2026-01-01').totals, { month: 0, quarter: 0, year: 0, all: 0 });
 });

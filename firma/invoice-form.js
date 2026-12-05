@@ -1,6 +1,6 @@
-import { invoiceOperationDetails } from './operations.mjs';
+import { invoiceOperationDetails } from './operations.mjs?v=2';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
-import { invoicePaymentMode } from './receivables.mjs';
+import { invoicePaymentMode } from './receivables.mjs?v=2';
 import {
   calculateFirmLedger,
   currentMonthKey,
@@ -9,7 +9,7 @@ import {
   roundCurrency,
   uid,
   VAT_OPTIONS,
-} from './logic.js?v=26';
+} from './logic.js?v=27';
 import {
   appendFirmHistory,
   closeModal,
@@ -18,7 +18,7 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=56';
+} from './core.js?v=57';
 import { openInvoicePreview } from './invoice.js?v=28';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
 

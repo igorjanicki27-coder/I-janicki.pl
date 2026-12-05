@@ -1,9 +1,9 @@
 import {
   closeModal, escapeHtml, firmDisplayName, icon, labeledInput, loadPanelState,
   modalActions, openModal, setModalRoot, updateTopbar,
-} from './core.js?v=56';
+} from './core.js?v=57';
 import { logout } from './auth.js?v=20';
-import { formatDate, uid } from './logic.js?v=26';
+import { formatDate, uid } from './logic.js?v=27';
 import { isPostDate, postTodayKey } from './post-schedule.mjs';
 import { PUBLICATION_FREQUENCIES, hasOverduePublications, publicationEntriesForYear, setPublicationDone } from './publication-schedule.mjs?v=2';
 import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=2';

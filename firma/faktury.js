@@ -1,5 +1,5 @@
-import { invoiceOperationDetails } from './operations.mjs';
-import { invoicePaymentMode, receivables } from './receivables.mjs';
+import { invoiceOperationDetails } from './operations.mjs?v=2';
+import { invoicePaymentMode, isZeroAccountingInvoice, receivables } from './receivables.mjs?v=2';
 import { summarizeOwnInvoices } from './own-invoices.mjs';
 import {
   calculateFirmLedger,
@@ -11,13 +11,13 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=26';
+} from './logic.js?v=27';
 import {
   deleteAttachment,
   getAttachment,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=41';
+} from './storage.js?v=42';
 import {
   icon,
   escapeHtml,
@@ -39,10 +39,10 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=56';
+} from './core.js?v=57';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { openInvoicePreview } from './invoice.js?v=28';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=8';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=9';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,
@@ -147,7 +147,7 @@ function renderAllOwnInvoicesView() {
                     <strong>${escapeHtml(invoice.title || '-')}</strong>
                   </td>
                   <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
-                  <td class="col-amount" data-label="Kwota">${formatCurrency(invoice.amount)}</td>
+                  <td class="col-amount" data-label="Kwota"><div>${renderInvoiceAmount(invoice, firm)}</div></td>
                   <td class="col-firm" data-label="Firma">${escapeHtml(firmDisplayName(firm))}</td>
                   <td class="col-actions" data-label="Akcje">
                     <div class="actions-dropdown">
@@ -166,7 +166,7 @@ function renderAllOwnInvoicesView() {
           </table>
         </div>
       `}
-      <footer class="own-invoice-totals" aria-label="Suma wystawionych faktur własnych">
+      <footer class="own-invoice-totals" aria-label="Suma faktur własnych w rozliczeniach">
         <dl>
           ${[['Miesiąc', totals.month], ['Kwartał', totals.quarter], ['Rok', totals.year], ['Zawsze', totals.all]]
             .map(([label, amount]) => `<div><dt>${label}</dt><dd>${formatCurrency(amount / 100)}</dd></div>`).join('')}
@@ -176,13 +176,20 @@ function renderAllOwnInvoicesView() {
   `;
 }
 
+function renderInvoiceAmount(invoice, owner) {
+  const amount = formatCurrency(invoice.amount);
+  return isZeroAccountingInvoice(invoice, owner)
+    ? `${formatCurrency(0)}<span class="table-subline">Na fakturze: ${amount}</span>` : amount;
+}
+
 // --- Invoice row rendering ---
-function invoicePaymentLabel(invoice, item) {
+function invoicePaymentLabel(invoice, item, owner) {
   const mode = invoicePaymentMode(invoice);
   if (mode === 'cancelled') return 'Anulowana';
-  if (invoice.skipAccounting) return '0 zł w rozliczeniach';
+  if (isZeroAccountingInvoice(invoice, owner)) return '0 zł w rozliczeniach';
   if (mode === 'client-account') return 'Pobrano z konta klienta';
-  if (mode === 'paid' || item?.remainingCents === 0) return 'Opłacona';
+  if (mode === 'paid') return 'Opłacona';
+  if (item?.remainingCents === 0) return 'Opłacona';
   if (item && item.remainingCents < item.amountCents) return 'Częściowo opłacona · pozostało ' + formatCurrency(item.remainingCents / 100);
   return mode === 'unknown' ? 'Do określenia płatności' : 'Nieopłacona';
 }
@@ -191,8 +198,8 @@ function renderInvoiceRow(invoice, index, showActions, item) {
   const own = invoice.kind === 'own';
   const kindLabel = own ? 'W' : 'Z';
   const kindTitle = own ? 'Faktura własna' : 'Faktura cudza';
-  const paymentLabel = invoicePaymentLabel(invoice, item);
-  const budgetFlag = invoice.subtractFromBudget === false && !invoice.skipAccounting
+  const paymentLabel = invoicePaymentLabel(invoice, item, firm);
+  const budgetFlag = invoice.subtractFromBudget === false && !isZeroAccountingInvoice(invoice, firm)
     ? '<span class="table-subline">Nie odejmuje od budżetu</span>' : '';
   return `
     <tr data-id="${invoice.id}">
@@ -207,12 +214,7 @@ function renderInvoiceRow(invoice, index, showActions, item) {
         </div>
       </td>
       <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
-      <td class="col-amount" data-label="Kwota">
-        <div>
-          ${formatCurrency(invoice.skipAccounting ? 0 : invoice.amount)}
-          ${invoice.skipAccounting ? `<span class="table-subline">Na fakturze: ${formatCurrency(invoice.amount)}</span>` : ''}
-        </div>
-      </td>
+      <td class="col-amount" data-label="Kwota"><div>${renderInvoiceAmount(invoice, firm)}</div></td>
       <td class="col-kind" data-label="Typ">
         <span class="kind-badge kind-${invoice.kind}" title="${escapeHtml(kindTitle)}">${kindLabel}</span>
       </td>
@@ -353,7 +355,7 @@ function renderInvoices() {
 
   const account = receivables(firm);
   const unpaidInvoices = allInvoices.filter((inv) => account.byKey.get('invoice:' + inv.id)?.remainingCents > 0
-    || invoicePaymentMode(inv) === 'unknown');
+    || (invoicePaymentMode(inv) === 'unknown' && !isZeroAccountingInvoice(inv, firm)));
   const paidInvoices = allInvoices.filter((inv) => invoicePaymentMode(inv) !== 'cancelled' && !unpaidInvoices.includes(inv));
   return `
     <section class="section-band">
@@ -757,8 +759,8 @@ async function deleteInvoice(id) {
 function openInvoiceDetailModal(invoice, owner = firm) {
   const items = invoice.items || [];
   const kindLabel = invoice.kind === 'own' ? 'Wlasna' : 'Zewnetrzna';
-  const paidLabel = invoicePaymentLabel(invoice, receivables(owner).byKey.get('invoice:' + invoice.id));
-  const budgetLabel = invoice.skipAccounting
+  const paidLabel = invoicePaymentLabel(invoice, receivables(owner).byKey.get('invoice:' + invoice.id), owner);
+  const budgetLabel = isZeroAccountingInvoice(invoice, owner)
     ? ''
     : invoice.subtractFromBudget === false
       ? 'Nie odejmuje od budżetu'

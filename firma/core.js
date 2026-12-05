@@ -6,7 +6,7 @@ import {
   getMonthRow,
   roundCurrency,
   uid,
-} from './logic.js?v=26';
+} from './logic.js?v=27';
 import {
   createEmptyState,
   loadState,
@@ -16,7 +16,7 @@ import {
   setSyncFirm,
   flushSync,
   syncFromCloud,
-} from './storage.js?v=41';
+} from './storage.js?v=42';
 import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, clientPath, readPanelRoute } from './routes.mjs?v=4';
 
 // --- Icons ---

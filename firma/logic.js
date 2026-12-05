@@ -1,4 +1,4 @@
-import { receivables } from './receivables.mjs';
+import { isPreviousSettlement, isZeroAccountingInvoice, receivables } from './receivables.mjs?v=2';
 import { getCompensationPayments, warsawDateKey } from './compensation-reminders.mjs?v=4';
 
 export const EXPENSE_CATEGORIES = [
@@ -170,7 +170,7 @@ function getAdBudgetEntries(firm) {
       billClient: entry.billClient === true,
       createdAt: entry.createdAt || null,
     }))
-    .filter((entry) => entry.amount > 0);
+    .filter((entry) => entry.amount > 0 && !isPreviousSettlement(firm, entry.date));
 }
 
 function getCompensationEntries(firm, today) {
@@ -185,8 +185,9 @@ function getCompensationEntries(firm, today) {
       amount: roundCurrency(entry.amount || 0),
       createdAt: entry.createdAt || null,
     }))
-    .filter((entry) => entry.amount > 0);
-  const scheduledEntries = getCompensationPayments(firm, today).map((payment) => ({
+    .filter((entry) => entry.amount > 0 && !isPreviousSettlement(firm, entry.date));
+  const scheduledEntries = getCompensationPayments(firm, today)
+    .filter((payment) => !isPreviousSettlement(firm, payment.dueDate)).map((payment) => ({
     id: `compensation-${payment.dueDate}`,
     date: payment.dueDate,
     period: payment.period,
@@ -247,12 +248,12 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
   const invoiceMap = new Map(invoices.map((invoice) => [invoice.id, invoice]));
   const ownInvoices = invoices.filter((invoice) =>
     (invoice.kind || 'own') === 'own'
-    && !invoice.skipAccounting
+    && !isZeroAccountingInvoice(invoice, firm)
     && getInvoiceMonthKey(invoice) === month
   );
   const externalInvoices = invoices.filter((invoice) =>
     invoice.kind === 'external'
-    && !invoice.skipAccounting
+    && !isZeroAccountingInvoice(invoice, firm)
     && getInvoiceMonthKey(invoice) === month
   );
 
@@ -261,6 +262,7 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
       const expenseMonth = expense.month || monthFromDate(expense.date);
       const linkedInvoice = expense.linkedInvoiceId ? invoiceMap.get(expense.linkedInvoiceId) : null;
       return expenseMonth === month
+        && !isPreviousSettlement(firm, expense.date || expenseMonth + '-01')
         && !linkedInvoice?.skipAccounting
         && (!expense.linkedInvoiceId || !invoiceMap.has(expense.linkedInvoiceId));
     }),
@@ -295,6 +297,7 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
       const entryMonth = getWalletEntryMonth(entry);
       const linkedInvoice = entry.linkedInvoiceId ? invoiceMap.get(entry.linkedInvoiceId) : null;
       return entryMonth === month
+        && !isPreviousSettlement(firm, entry.date || entryMonth + '-01')
         && !linkedInvoice?.skipAccounting
         && (!entry.linkedInvoiceId || !invoiceMap.has(entry.linkedInvoiceId));
     }),
@@ -312,7 +315,8 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
       })),
   ];
 
-  const balanceEntries = getBalanceEntries(firm).filter((entry) => monthFromDate(entry.date) === month);
+  const balanceEntries = getBalanceEntries(firm).filter((entry) => monthFromDate(entry.date) === month
+    && !isPreviousSettlement(firm, entry.date));
   const monthCompensationEntries = compensationEntries.filter((entry) => {
     const entryMonth = entry.period && entry.period !== '__out_of_period__'
       ? entry.period

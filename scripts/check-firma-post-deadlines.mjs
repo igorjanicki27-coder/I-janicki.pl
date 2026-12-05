@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { receivables } from '../firma/receivables.mjs';
+import { receivables, SETTLEMENT_START_DATE } from '../firma/receivables.mjs';
 import { calculateFirmLedger, formatCurrency } from '../firma/logic.js';
 import { postTodayKey as warsawTodayKey } from '../firma/post-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
@@ -248,6 +248,7 @@ async function loadFirmReminderKeys(idToken, firm) {
   const firmDoc = await getFirmDoc(idToken, firm.id);
   return {
     ...firm,
+    settlementStartDate: SETTLEMENT_START_DATE,
     postReminderKeys: Array.isArray(firmDoc.postReminderKeys) ? firmDoc.postReminderKeys : [],
     domainReminderKeys: Array.isArray(firmDoc.domainReminderKeys)
       ? firmDoc.domainReminderKeys

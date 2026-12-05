@@ -1,7 +1,7 @@
-import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs';
-import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit } from './receivables.mjs';
-import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs';
-import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=66';
+import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs?v=2';
+import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit, isPreviousSettlement } from './receivables.mjs?v=2';
+import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs?v=2';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=67';
 import {
   formatCurrency,
   formatDate,
@@ -10,11 +10,11 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=26';
+} from './logic.js?v=27';
 import {
   flushSync,
   loadState,
-} from './storage.js?v=41';
+} from './storage.js?v=42';
 import {
   icon,
   escapeHtml,
@@ -34,7 +34,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=56';
+} from './core.js?v=57';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
   compensationAmountCents,
@@ -171,12 +171,18 @@ function renderAdBudgetEntriesPanel(firm, year) {
   `;
 }
 
-function renderCompensationPaymentRow(payment) {
+function renderCompensationAmount(firm, date, amount) {
+  return isPreviousSettlement(firm, date)
+    ? `<strong>${formatCurrency(0)}</strong><span class="table-subline">Pierwotnie: ${formatCurrency(amount)}</span>`
+    : `<strong>${formatCurrency(amount)}</strong>`;
+}
+
+function renderCompensationPaymentRow(firm, payment) {
   const { dueDate, amountCents } = payment;
   const formattedDate = formatDate(dueDate);
   return `<tr>
       <td data-label="Termin"><time datetime="${dueDate}">${formattedDate}</time></td>
-      <td data-label="Kwota"><strong>${formatCurrency(amountCents / 100)}</strong></td>
+      <td data-label="Kwota"><div>${renderCompensationAmount(firm, dueDate, amountCents / 100)}</div></td>
       <td data-label="Akcje" class="table-actions">
         <button class="mini-button" type="button" data-action="edit-compensation-payment" data-date="${dueDate}" aria-label="Edytuj kwotę płatności z ${formattedDate}">${icon('edit')}</button>
       </td>
@@ -204,7 +210,7 @@ function renderLegacyCompensationEntries(firm, matchesPeriod) {
                 <td data-label="Data">${formatDate(entry.date)}</td>
                 <td data-label="Okres">${entry.period ? monthLabel(entry.period) : 'Według daty'}</td>
                 <td data-label="Opis"><strong>${escapeHtml(entry.title)}</strong></td>
-                <td data-label="Kwota">${formatCurrency(entry.amount)}</td>
+                <td data-label="Kwota"><div>${renderCompensationAmount(firm, entry.date, entry.amount)}</div></td>
                 <td data-label="Powiązanie" class="table-actions">
                   ${imported.has(entry.id) ? '<span class="status-pill is-positive">W harmonogramie</span>' : `
                     <button class="mini-button" type="button" data-action="edit-compensation" data-id="${escapeHtml(entry.id)}" aria-label="Edytuj wpis ręczny">${icon('edit')}</button>
@@ -323,15 +329,15 @@ function financeSectionHeader(title, action) {
 }
 
 function renderFinanceInvoices(firm, account) {
-  const { recent } = financeInvoiceGroups(firm.invoices);
+  const { recent } = financeInvoiceGroups(firm.invoices, firm);
   return `<section class="section-band finance-invoices">${financeSectionHeader('Faktury', 'invoices')}
     ${renderInvoiceTable(recent, 'Brak faktur.', true, false, account)}</section>`;
 }
 
-function paymentTable(payments) {
+function paymentTable(firm, payments) {
   return `<div class="table-wrap responsive-table-wrap"><table class="data-table responsive-table">
     <thead><tr><th>Termin</th><th>Kwota</th><th>Edytuj</th></tr></thead>
-    <tbody>${payments.map(renderCompensationPaymentRow).join('')}</tbody></table></div>`;
+    <tbody>${payments.map((payment) => renderCompensationPaymentRow(firm, payment)).join('')}</tbody></table></div>`;
 }
 
 function renderCompensationList(firm, today) {
@@ -342,7 +348,7 @@ function renderCompensationList(firm, today) {
   return `<div class="finance-list-toolbar">${financeIconButton('edit-compensation-schedule', 'Dodaj harmonogram', 'plus')}</div>
     ${years.map((year) => `<details data-finance-group="${year}"><summary>${year}</summary>
       <div class="finance-list-toolbar">${financeIconButton('compensation-year-amount', 'Zmień stawkę za wszystkie okresy w ' + year, 'edit', `data-year="${year}"`)}</div>
-      ${paymentTable(payments.filter((payment) => payment.dueDate.startsWith(year)))}
+      ${paymentTable(firm, payments.filter((payment) => payment.dueDate.startsWith(year)))}
     </details>`).join('')}
     ${renderLegacyCompensationEntries(firm, () => true)}
     ${!payments.length && !firm.compensationEntries.length ? '<p>Brak wynagrodzeń.</p>' : ''}`;
@@ -375,7 +381,8 @@ function renderDeposit(entry, firm, account) {
   const date = formatDate(entry.date);
   const amount = formatCurrency(entry.amount);
   const isCreditSettlement = !entry.amount && detail?.usedSources.length;
-  const heading = `<time datetime="${escapeHtml(entry.date)}">${date}</time>
+  const heading = `<time datetime="${escapeHtml(entry.date)}">${date}
+    ${isPreviousSettlement(firm, entry.date) ? '<small class="table-subline">Archiwum</small>' : ''}</time>
     <strong>${isCreditSettlement ? 'Rozliczenie nadpłaty' : amount}</strong>`;
   const lines = [
     ...(detail?.allocations || []).map((item) => [`${item.label} · ${formatDate(item.date)}`, item.amountCents]),
@@ -409,6 +416,7 @@ function renderFirmDetail() {
   ];
   return `<div class="finance-page"><header class="finance-heading"><h1>Finanse</h1>
     ${financeIconButton('edit-firm', 'Edytuj firmę', 'edit')}</header>
+    ${firm.settlementStartDate ? `<p class="table-note finance-opening-note">Nowe rozliczenia od ${formatDate(firm.settlementStartDate)} · saldo początkowe ${formatCurrency(0)}.</p>` : ''}
     <section class="section-band finance-summary" aria-label="Podsumowanie finansów">
       ${summary.map(([label, amount]) => `<div><span>${label}</span><strong>${formatCurrency(amount)}</strong></div>`).join('')}
     </section>
@@ -945,7 +953,7 @@ function renderFinanceList(firm) {
   switch (financeList) {
     case 'invoices': {
       title = 'Pozostałe faktury';
-      const { months } = financeInvoiceGroups(firm.invoices);
+      const { months } = financeInvoiceGroups(firm.invoices, firm);
       content = months.map(([month, invoices]) => `<details data-finance-group="${escapeHtml(month)}">
         <summary>${escapeHtml(monthLabel(month))} · ${invoices.length}</summary>
         ${renderInvoiceTable(invoices, '', true, false, account)}</details>`).join('')

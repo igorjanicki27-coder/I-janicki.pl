@@ -1,5 +1,8 @@
 import { getCompensationPayments, warsawDateKey } from './compensation-reminders.mjs?v=4';
 
+// Accounting starts fresh without changing the original invoices or deposits.
+export const SETTLEMENT_START_DATE = '2027-01-01';
+
 const cents = (value) => Math.round((Number(value) || 0) * 100);
 
 export function invoicePaymentMode(invoice) {
@@ -16,6 +19,18 @@ export function invoicePaymentMode(invoice) {
 
 export function isClientDeposit(entry) {
   return (entry.type || 'income') === 'income' && !entry.linkedInvoiceId && entry.source !== 'invoice';
+}
+
+export function isPreviousSettlement(firm, date) {
+  return Boolean(firm?.settlementStartDate && String(date || '').slice(0, 10) < firm.settlementStartDate);
+}
+
+export function invoiceSettlementDate(invoice) {
+  return invoice.issueDate || invoice.recordedDate || (invoice.month ? invoice.month + '-01' : invoice.createdAt);
+}
+
+export function isZeroAccountingInvoice(invoice, firm) {
+  return invoice.skipAccounting === true || isPreviousSettlement(firm, invoiceSettlementDate(invoice));
 }
 
 function compareItems(a, b) {
@@ -35,7 +50,19 @@ function depositSelection(entry, allocations = entry.allocations || []) {
   };
 }
 
-export function receivables(firm, today = warsawDateKey(), replanFrom = null) {
+export function receivables(firm, today = warsawDateKey()) {
+  if (!firm.settlementStartDate) return calculateReceivables(firm, today);
+  const isPrevious = (date) => isPreviousSettlement(firm, date);
+  const active = calculateReceivables(firm, today, (date) => !isPrevious(date));
+  const previous = calculateReceivables(firm, today, isPrevious);
+  const depositDetails = new Map([...previous.depositDetails, ...active.depositDetails]);
+  if (today < firm.settlementStartDate) {
+    return { byKey: new Map(), outstanding: [], creditSources: [], creditCents: 0, amountDueCents: 0, depositDetails };
+  }
+  return { ...active, depositDetails };
+}
+
+function calculateReceivables(firm, today, includesDate = () => true, replanFrom = null) {
   const items = [];
   const alreadyPaid = new Set();
   function add(key, type, label, date, amountCents, legacyRefund = false) {
@@ -43,7 +70,7 @@ export function receivables(firm, today = warsawDateKey(), replanFrom = null) {
   }
   for (const invoice of firm.invoices || []) {
     const mode = invoicePaymentMode(invoice);
-    if (invoice.skipAccounting || (mode !== 'unpaid' && mode !== 'paid')) continue;
+    if (!includesDate(invoiceSettlementDate(invoice)) || invoice.skipAccounting || (mode !== 'unpaid' && mode !== 'paid')) continue;
     if (mode === 'paid') alreadyPaid.add('invoice:' + invoice.id);
     const external = invoice.kind === 'external';
     const label = [invoice.number, invoice.title].filter(Boolean).join(' · ') || 'Faktura';
@@ -52,11 +79,11 @@ export function receivables(firm, today = warsawDateKey(), replanFrom = null) {
   }
   for (const payment of getCompensationPayments(firm, today)) {
     const legacyId = firm.compensationPayments?.[payment.dueDate]?.legacyEntryId;
-    if (!payment.paid) add(legacyId ? 'manual:' + legacyId : 'salary:' + payment.dueDate, 'salary', 'Wynagrodzenie', payment.dueDate, payment.amountCents);
+    if (!payment.paid && includesDate(payment.dueDate)) add(legacyId ? 'manual:' + legacyId : 'salary:' + payment.dueDate, 'salary', 'Wynagrodzenie', payment.dueDate, payment.amountCents);
   }
   const imported = new Set(Object.values(firm.compensationPayments || {}).map((p) => p?.legacyEntryId).filter(Boolean));
   for (const entry of firm.compensationEntries || []) {
-    if (!imported.has(entry.id) && entry.date <= today) {
+    if (!imported.has(entry.id) && entry.date <= today && includesDate(entry.date)) {
       add('manual:' + entry.id, 'salary', entry.title || 'Wynagrodzenie', entry.date, cents(entry.amount));
     }
   }
@@ -67,6 +94,7 @@ export function receivables(firm, today = warsawDateKey(), replanFrom = null) {
   let recalculate = false;
   let modernIndex = 0;
   for (const payment of orderedDeposits(firm)) {
+    if (!includesDate(payment.date)) continue;
     const depositCents = cents(payment.amount);
     if (payment === replanFrom) recalculate = true;
     if (!Array.isArray(payment.allocations)) {
@@ -174,7 +202,8 @@ export function planDeposit(account, selectedKeys, amountCents, useCredit = fals
 }
 
 export function depositEditContext(firm, entry) {
-  const deposits = orderedDeposits(firm);
+  const includesDate = (date) => isPreviousSettlement(firm, date) === isPreviousSettlement(firm, entry.date);
+  const deposits = orderedDeposits(firm).filter((deposit) => includesDate(deposit.date));
   const position = deposits.indexOf(entry);
   if (position < 0) throw new Error('Nie znaleziono wpłaty.');
   const allocations = entry.allocations ?? receivables(firm, entry.date).depositDetails.get(entry).allocations;
@@ -184,7 +213,7 @@ export function depositEditContext(firm, entry) {
     const covered = paidAmounts.get('invoice:' + invoice.id);
     return covered && invoicePaymentMode(invoice) === 'paid' ? { ...invoice, paymentMode: 'unpaid' } : invoice;
   });
-  const account = receivables({ ...firm, invoices, walletEntries: deposits.slice(0, position) }, entry.date);
+  const account = calculateReceivables({ ...firm, invoices, walletEntries: deposits.slice(0, position) }, entry.date, includesDate);
   for (const invoice of firm.invoices || []) {
     const item = account.byKey.get('invoice:' + invoice.id);
     if (item && invoicePaymentMode(invoice) === 'paid') item.remainingCents = Math.min(item.remainingCents, paidAmounts.get(item.key) || 0);
@@ -202,7 +231,8 @@ export function removeDeposit(firm, entry, today = warsawDateKey()) {
 }
 
 function reviseDeposits(firm, entry, replacement, today) {
-  const ordered = orderedDeposits(firm);
+  const includesDate = (date) => isPreviousSettlement(firm, date) === isPreviousSettlement(firm, entry.date);
+  const ordered = orderedDeposits(firm).filter((deposit) => includesDate(deposit.date));
   const position = ordered.indexOf(entry);
   if (position < 0) throw new Error('Nie znaleziono wpłaty.');
   const revised = new Map();
@@ -214,7 +244,7 @@ function reviseDeposits(firm, entry, replacement, today) {
     .map((original) => revised.get(original) ?? original);
   if (!revised.size) return walletEntries;
   const firstRevised = revised.values().next().value;
-  const account = receivables({ ...firm, walletEntries }, today, firstRevised);
+  const account = calculateReceivables({ ...firm, walletEntries }, today, includesDate, firstRevised);
   for (const updated of revised.values()) {
     const detail = account.depositDetails.get(updated);
     updated.allocations = detail.allocations;

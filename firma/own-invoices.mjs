@@ -1,5 +1,6 @@
+import { isZeroAccountingInvoice } from './receivables.mjs?v=2';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
-import { getInvoiceDate, roundCurrency } from './logic.js?v=26';
+import { getInvoiceDate, roundCurrency } from './logic.js?v=27';
 
 export function summarizeOwnInvoices(firms, today = warsawDateKey()) {
   const entries = [];
@@ -15,7 +16,8 @@ export function summarizeOwnInvoices(firms, today = warsawDateKey()) {
       entries.push({ invoice, firm });
 
       const cents = Math.round(roundCurrency(invoice.amount) * 100);
-      if (!Number.isFinite(cents)) continue;
+      if (isZeroAccountingInvoice(invoice, firm) || (firm.settlementStartDate && today < firm.settlementStartDate)
+        || !Number.isFinite(cents)) continue;
       totals.all += cents;
 
       const month = getInvoiceDate(invoice).slice(0, 7);

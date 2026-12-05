@@ -1,5 +1,5 @@
-import { invoicePaymentMode, isClientDeposit } from './receivables.mjs';
-import { calculateFirmLedger, getBudgetExpenses, getInvoiceDate, getInvoiceMonthKey } from './logic.js?v=26';
+import { invoicePaymentMode, isClientDeposit, isZeroAccountingInvoice } from './receivables.mjs?v=2';
+import { calculateFirmLedger, getBudgetExpenses, getInvoiceDate, getInvoiceMonthKey } from './logic.js?v=27';
 import { getBudgetPlan, getBudgetSpent } from './budget-schedule.mjs?v=1';
 
 export function financeSummary(firm, today) {
@@ -29,11 +29,11 @@ export function financeSummary(firm, today) {
   return { account: ledger.account, totals: ledger.totals, budgetRows, deposits, refundDue: ledger.totals.refundDue };
 }
 
-export function financeInvoiceGroups(invoices) {
+export function financeInvoiceGroups(invoices, firm = {}) {
   const sorted = [...invoices].sort((a, b) => getInvoiceDate(b).localeCompare(getInvoiceDate(a))
     || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
   // Keep invoices that still need a payment status at the top of the overview.
-  const pending = sorted.filter((invoice) => !invoice.skipAccounting && invoicePaymentMode(invoice) === 'unknown');
+  const pending = sorted.filter((invoice) => !isZeroAccountingInvoice(invoice, firm) && invoicePaymentMode(invoice) === 'unknown');
   const pendingSet = new Set(pending);
   const recent = [...pending, ...sorted.filter((invoice) => !pendingSet.has(invoice))].slice(0, 3);
   const visible = new Set(recent);

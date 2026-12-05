@@ -21,9 +21,9 @@ if (!hasSession()) {
 } else if (window.location.pathname + window.location.search !== path) {
   window.location.replace(path);
 } else if (section === 'invoices' || section === 'my-invoices') {
-  void import('./faktury.js?v=66').then(({ startInvoicePage }) => startInvoicePage());
+  void import('./faktury.js?v=67').then(({ startInvoicePage }) => startInvoicePage());
 } else if (section === 'publications') {
-  void import('./publications.js?v=5');
+  void import('./publications.js?v=6');
 } else {
-  void import('./budzet.js?v=100');
+  void import('./budzet.js?v=101');
 }

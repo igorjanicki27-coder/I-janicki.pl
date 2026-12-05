@@ -7,10 +7,10 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=26';
+} from './logic.js?v=27';
 import {
   getAttachment,
-} from './storage.js?v=41';
+} from './storage.js?v=42';
 import {
   icon,
   escapeHtml,
@@ -30,7 +30,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=56';
+} from './core.js?v=57';
 
 import { PANEL_HOME_PATH } from './routes.mjs?v=4';
 

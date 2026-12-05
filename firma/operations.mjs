@@ -1,5 +1,5 @@
-import { formatCurrency, formatDate, getInvoiceMonthKey, monthLabel } from './logic.js?v=26';
-import { invoicePaymentMode, receivables } from './receivables.mjs';
+import { formatCurrency, formatDate, getInvoiceMonthKey, monthLabel } from './logic.js?v=27';
+import { invoicePaymentMode, invoiceSettlementDate, isPreviousSettlement, receivables } from './receivables.mjs?v=2';
 
 export const operationAreas = {
   budget: 'Budżet',
@@ -137,7 +137,8 @@ export function buildFirmOperations(firm, today) {
 
   for (const [entry, detail] of account.depositDetails) {
     const deposit = depositOperationDetails(entry, detail);
-    const sections = depositSections(deposit, invoices);
+    const sections = depositSections(deposit, invoices, isPreviousSettlement(firm, entry.date)
+      ? 'Rozliczenie archiwalne' : 'Rozliczenie wpłaty');
     // Keep an invoice searchable if a saved allocation ceased to count after a change to that invoice.
     const applied = new Map(detail.allocations.map((item) => [item.key, item.amountCents]));
     const excluded = (entry.allocations || []).flatMap((item) => {
@@ -156,7 +157,9 @@ export function buildFirmOperations(firm, today) {
     const details = invoiceOperationDetails(invoice);
     const item = account.byKey.get('invoice:' + invoice.id);
     if (item?.remainingCents === 0) details.status = 'Opłacona';
-    else if (item && item.remainingCents < item.amountCents) {
+    else if (['unpaid', 'unknown'].includes(invoicePaymentMode(invoice)) && isPreviousSettlement(firm, invoiceSettlementDate(invoice))) {
+      details.status = 'Rozliczona przed otwarciem salda';
+    } else if (item && item.remainingCents < item.amountCents) {
       details.status = 'Częściowo opłacona · pozostało ' + formatCurrency(item.remainingCents / 100);
     }
     operations.push(indexOperation({
