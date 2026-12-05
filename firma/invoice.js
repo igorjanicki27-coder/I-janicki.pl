@@ -561,7 +561,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
 
 export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) {
   // Absolutny URL do logo – iframe z srcdoc nie wspiera względnych ścieżek
-  const logoUrl = new URL('../logo_i-janicki.png', window.location.href).href;
+  const logoUrl = new URL('../logo_i-janicki.png', import.meta.url).href;
   const html = buildInvoiceHtml(invoice, firm, issuer, logoUrl);
 
   // Usuń poprzedni overlay jeśli istnieje
@@ -610,6 +610,7 @@ export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) 
     URL.revokeObjectURL(blobUrl);
     sessionStorage.removeItem('ijanicki_firma_previewInvoice');
     window.removeEventListener('beforeunload', beforeUnloadHandler);
+    document.removeEventListener('keydown', escHandler);
   };
 
   // Delegacja kliknięć w overlay
@@ -642,7 +643,6 @@ export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) 
     if (e.key === 'Escape') {
       if (onCancel) onCancel();
       close();
-      document.removeEventListener('keydown', escHandler);
     }
   };
   document.addEventListener('keydown', escHandler);

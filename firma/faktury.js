@@ -1,6 +1,5 @@
 import {
   calculateFirmLedger,
-  currentMonthKey,
   formatCurrency,
   formatDate,
   getInvoiceDate,
@@ -9,13 +8,11 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-  VAT_OPTIONS,
 } from './logic.js?v=25';
 import {
   deleteAttachment,
   getAttachment,
   storeAttachment,
-  syncFromCloud,
   MAX_ATTACHMENT_BYTES,
 } from './storage.js?v=38';
 import {
@@ -23,7 +20,7 @@ import {
   escapeHtml,
   statCard,
   firmDisplayName,
-  initializeState,
+  loadPanelState,
   persistState,
   getSelectedFirm,
   ensureSelectedMonth,
@@ -36,23 +33,22 @@ import {
   updateTopbar,
   renderFabMenu,
   navigateTo,
-  restoreContext,
-  initSyncIndicator,
+  rememberContext,
+  setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=49';
+} from './core.js?v=52';
 import { warsawDateKey } from './compensation-reminders.mjs?v=3';
-import { openInvoicePreview } from './invoice.js?v=26';
+import { openInvoicePreview } from './invoice.js?v=28';
+import { bindInvoiceCheckboxes, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=4';
 import {
   canReleaseInvoiceNumber,
-  getInvoiceNumberingState,
-  nextInvoiceNumber as getNextInvoiceNumber,
   releaseInvoiceNumber,
 } from './invoice-numbering.mjs?v=1';
 
 // --- State ---
-let state = initializeState();
-restoreContext(state);
-state.ui.activeTab = 'invoices';
+import { PANEL_HOME_PATH } from './routes.mjs?v=2';
+
+let state = await loadPanelState();
 
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
@@ -61,21 +57,10 @@ setModalRoot(modalRoot);
 const ATTACHMENT_ACCEPT = '.pdf,.zip,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,image/*,application/zip,application/x-zip-compressed';
 const ATTACHMENT_HELP = `PDF, zdjęcie lub ZIP, do ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB`;
 
-// Back button — clear firm context and return to firm list
-document.querySelector('.back-to-company')?.addEventListener('click', () => {
-  sessionStorage.removeItem('ijanicki_firma_activeFirm');
-  sessionStorage.removeItem('ijanicki_firma_activeMonth');
-  state.ui.selectedFirmId = null;
-  state.ui.activeGlobalTab = 'firms';
-  persistState(state);
-  window.location.href = 'budzet.html';
-});
-
 function persist() {
   state = persistState(state);
   firm = getSelectedFirm(state);
-  sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId || '');
-  sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
+  rememberContext(state);
 }
 
 let firm = getSelectedFirm(state);
@@ -196,15 +181,18 @@ function renderAllOwnInvoicesView() {
         <div>
           <p class="eyebrow">Moje faktury</p>
           <h1>Wszystkie faktury własne</h1>
+          <div style="font-size:13px;color:var(--text-dim)">
+            Łącznie: <strong>${allOwn.length}</strong> faktur z <strong>${new Set(allOwn.map(x => x.firm.id)).size}</strong> firm
+          </div>
         </div>
-        <div style="font-size:13px;color:var(--text-dim)">
-          Łącznie: <strong>${allOwn.length}</strong> faktur z <strong>${new Set(allOwn.map(x => x.firm.id)).size}</strong> firm
-        </div>
+        ${state.firms.length ? `
+          <button class="primary-button compact-button" type="button" data-action="add-global-own-invoice">${icon('plus')}Dodaj fakturę własną</button>
+        ` : ''}
       </div>
 
       ${allOwn.length === 0 ? `
         <div class="empty-block">
-          <p>Brak faktur własnych. Dodaj pierwszą firmę i wystaw fakturę.</p>
+          <p>${state.firms.length ? 'Brak faktur własnych.' : 'Dodaj pierwszą firmę, aby wystawić fakturę.'}</p>
         </div>
       ` : `
         <div class="table-wrap">
@@ -428,22 +416,6 @@ function filterInvoicesByMonth(invoices, selectedMonth) {
   return invoices.filter((inv) => scopeMonths.has(getInvoiceMonthKey(inv)));
 }
 
-function getInvoiceMonthOptions() {
-  const ledger = calculateFirmLedger(firm);
-  const exactSelectedMonth = state.ui.selectedMonth && !String(state.ui.selectedMonth).startsWith('__')
-    ? state.ui.selectedMonth
-    : null;
-  const months = ledger.months.length > 0 ? [...ledger.months] : [exactSelectedMonth || currentMonthKey()];
-  const selected = exactSelectedMonth && months.includes(exactSelectedMonth)
-    ? exactSelectedMonth
-    : months[0];
-
-  return {
-    months,
-    selectedMonth: selected,
-  };
-}
-
 function renderInvoices() {
   const selectedMonth = state.ui.selectedMonth;
   const statusFilter = state.ui.invoiceStatusFilter || 'all';
@@ -537,372 +509,21 @@ function renderFirmSelector() {
 }
 
 // --- Modals ---
-function nextInvoiceNumber(issueDate, commit = false) {
-  return getNextInvoiceNumber(state, issueDate, commit);
-}
-
-
-function openInvoiceEdit(invoice) {
-  if (!firm) return;
+function openInvoiceEdit(invoice, invoiceFirm = firm) {
+  if (!invoiceFirm) return;
   if (invoice.kind === 'own') {
-    // Faktura własna – przechodzi od razu do step 3 z danymi
-    openOwnInvoiceStep3({
-      title: invoice.title,
-      issueDate: invoice.issueDate,
-      vatMode: invoice.vatMode || 'zw',
-      month: invoice.month,
-    }, invoice);
-  } else {
-    openExternalInvoiceForm(invoice);
+    return openOwnInvoiceForm({
+      state,
+      firm: invoiceFirm,
+      invoice,
+      onSave: () => {
+        state.ui.selectedFirmId = invoiceFirm.id;
+        persist();
+        render();
+      },
+    });
   }
-}
-
-function bindInvoiceCheckboxes(containerId) {
-  const container = document.getElementById(containerId);
-  if (!container) return;
-
-  const skipBudget = container.querySelector('[name="skipBudget"]');
-  const skipAccounting = container.querySelector('[name="skipAccounting"]');
-  if (!skipBudget || !skipAccounting) return;
-
-  const syncState = () => {
-    if (skipAccounting.checked) skipBudget.checked = true;
-    const budgetOption = skipBudget.closest('.checkbox-opt');
-    budgetOption?.classList.toggle('is-locked', skipAccounting.checked);
-    skipBudget.setAttribute('aria-checked', String(skipBudget.checked));
-  };
-
-  container.addEventListener('change', (event) => {
-    const target = event.target;
-    if (target !== skipBudget && target !== skipAccounting) return;
-
-    if (target === skipBudget && skipAccounting.checked && !skipBudget.checked) {
-      skipBudget.checked = true;
-    }
-    syncState();
-  });
-
-  container.addEventListener('click', (event) => {
-    const option = event.target.closest('.checkbox-opt');
-    if (!option || !option.contains(skipBudget)) return;
-    if (skipAccounting.checked && event.target !== skipAccounting) {
-      event.preventDefault();
-      skipBudget.checked = true;
-      syncState();
-    }
-  });
-
-  syncState();
-}
-
-function openOwnInvoiceStep2(prefill = null) {
-  if (!firm) return;
-  const issueDate = prefill?.issueDate || new Date().toISOString().slice(0, 10);
-  const currentYear = issueDate.slice(0, 4);
-  const { lastDate } = getInvoiceNumberingState(state, currentYear);
-  const minDate = lastDate;
-  const { months, selectedMonth: selMonth } = getInvoiceMonthOptions();
-  const selectedMonth = prefill?.month || selMonth;
-
-  openModal(
-    'Nowa faktura własna – dane',
-    `
-      <form id="ownInvoiceStep2Form" class="form-grid form-grid--single">
-        <div class="form-row">
-          ${labeledInput({ name: 'title', label: 'Opis (nazwa) faktury', value: prefill?.title || 'Uslugi marketingowe - ' + monthLabel(selectedMonth), required: true })}
-          ${labeledInput({ name: 'issueDate', label: 'Data wystawienia', type: 'date', value: issueDate, required: true, min: minDate })}
-        </div>
-        <div class="form-row">
-          ${labeledInput({ name: 'vatMode', label: 'Typ faktury', type: 'select', value: prefill?.vatMode || 'zw', options: VAT_OPTIONS })}
-          ${labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select', value: selectedMonth, options: months.map((m) => ({ value: m, label: monthLabel(m) })) })}
-        </div>
-        ${modalActions('Dalej →')}
-      </form>
-    `,
-    { wide: true }
-  );
-
-  const form = document.getElementById('ownInvoiceStep2Form');
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const issueDate = String(data.get('issueDate'));
-    const year = issueDate.slice(0, 4);
-    const { lastDate } = getInvoiceNumberingState(state, year);
-    if (lastDate && issueDate < lastDate) {
-      window.alert(`Nie mozesz wystawic faktury z data ${issueDate}. Ostatnia faktura z tego roku ma date ${lastDate}. Numer nie moze miec daty wczesniejszej niz poprzedni.`);
-      return;
-    }
-    const step2Data = {
-      title: String(data.get('title') || '').trim(),
-      issueDate,
-      vatMode: String(data.get('vatMode')),
-      month: String(data.get('month')),
-    };
-    openOwnInvoiceStep3(step2Data);
-  });
-}
-
-function openOwnInvoiceStep3(step2Data, existingInvoice = null) {
-  // Step 3: position table + summary
-  const isEdit = !!existingInvoice;
-  let items = existingInvoice?.items?.length
-    ? existingInvoice.items.map((it) => ({ id: it.id || uid(), description: it.description || '', quantity: it.quantity || 1, unitPrice: it.unitPrice ?? '' }))
-    : [{ id: uid(), description: step2Data.title, quantity: 1, unitPrice: '' }];
-
-  function renderItems() {
-    const total = items.reduce((sum, it) => sum + (parseFloat(it.unitPrice) || 0) * (it.quantity || 1), 0);
-    return `
-      <div class="items-table-wrap">
-        <table class="data-table invoice-items-table">
-          <thead>
-            <tr>
-              <th class="col-lp">Lp.</th>
-              <th class="col-desc">Nazwa</th>
-              <th class="col-qty">Ilosc</th>
-              <th class="col-price">Cena</th>
-              <th class="col-sum">Wartosc</th>
-              <th></th>
-            </tr>
-          </thead>
-          <tbody id="itemsBody">
-            ${items.map((item, i) => `
-              <tr>
-                <td class="col-lp">${i + 1}</td>
-                <td><input type="text" class="item-desc" data-idx="${i}" value="${escapeHtml(item.description)}" /></td>
-                <td><input type="number" class="item-qty" data-idx="${i}" value="${item.quantity}" min="1" style="width:70px" /></td>
-                <td><input type="number" class="item-price" data-idx="${i}" value="${item.unitPrice}" min="0" step="0.01" style="width:110px" /></td>
-                <td class="col-sum">${item.unitPrice ? formatCurrency(parseFloat(item.unitPrice) * item.quantity) : '—'}</td>
-                <td class="col-remove"><button type="button" class="item-remove-btn" data-action="remove-item" data-idx="${i}" ${items.length <= 1 ? 'disabled' : ''}>✕</button></td>
-              </tr>
-            `).join('')}
-          </tbody>
-          <tfoot>
-            <tr>
-              <td colspan="4"><strong>SUMA</strong></td>
-              <td class="col-sum"><strong>${formatCurrency(total)}</strong></td>
-              <td></td>
-            </tr>
-          </tfoot>
-        </table>
-        <div class="add-item-wrap"><button type="button" class="add-item-btn" data-action="add-item">+ Dodaj pozycje</button></div>
-      </div>
-    `;
-  }
-
-  openModal(
-    isEdit ? 'Edytuj fakturę własną' : 'Nowa faktura własna – pozycje',
-    `
-      <form id="ownInvoiceStep3Form" class="form-grid form-grid--single">
-        <div id="itemsContainer">${renderItems()}</div>
-        <label class="field">
-          <span>Uwagi</span>
-          <textarea name="notes" rows="2">${isEdit ? escapeHtml(existingInvoice.notes || '') : ''}</textarea>
-        </label>
-        <div class="field checkbox-row field-span-2" id="ownInvoiceCheckboxes">
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipBudget" value="1" id="skipBudgetOwn" ${isEdit && existingInvoice.subtractFromBudget === false ? 'checked' : ''} />
-            <span>Nie odejmuj od budżetu</span>
-          </label>
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipAccounting" value="1" id="skipAccountingOwn" ${isEdit && existingInvoice.skipAccounting ? 'checked' : ''} />
-            <span>Pomiń w rozliczeniach</span>
-          </label>
-        </div>
-        ${isEdit ? modalActions('Zapisz zmiany') : `
-          <div class="modal-actions is-split">
-            <button class="ghost-button" type="button" data-action="back-own-invoice-step2">Cofnij</button>
-            <div class="modal-actions-group">
-              <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-              <button class="primary-button" type="submit">Wystaw fakture</button>
-            </div>
-          </div>
-        `}
-      </form>
-    `,
-    { wide: true }
-  );
-
-  const itemsContainer = document.getElementById('itemsContainer');
-  bindInvoiceCheckboxes('ownInvoiceCheckboxes');
-
-  function refreshItemsUI() {
-    itemsContainer.innerHTML = renderItems();
-  }
-
-  itemsContainer.addEventListener('click', (event) => {
-    const btn = event.target.closest('[data-action]');
-    if (!btn) return;
-    if (btn.dataset.action === 'add-item') {
-      items.push({ id: uid(), description: '', quantity: 1, unitPrice: '' });
-      refreshItemsUI();
-    } else if (btn.dataset.action === 'remove-item') {
-      const idx = parseInt(btn.dataset.idx, 10);
-      if (items.length > 1 && !isNaN(idx)) {
-        items.splice(idx, 1);
-        refreshItemsUI();
-      }
-    }
-  });
-
-  // Delegacja input – aktualizacja w pamieci i tylko wartosc wiersza + suma
-  itemsContainer.addEventListener('input', (event) => {
-    const input = event.target.closest('.item-desc, .item-qty, .item-price');
-    if (!input) return;
-    const idx = parseInt(input.dataset.idx, 10);
-    if (isNaN(idx) || !items[idx]) return;
-    if (input.classList.contains('item-desc')) items[idx].description = input.value;
-    else if (input.classList.contains('item-qty')) items[idx].quantity = parseInt(input.value, 10) || 1;
-    else if (input.classList.contains('item-price')) items[idx].unitPrice = parseFloat(input.value) || '';
-    // Odswiez tylko wartosc w danym wierszu
-    const row = input.closest('tr');
-    if (row) {
-      const qty = parseFloat(items[idx].quantity) || 1;
-      const price = parseFloat(items[idx].unitPrice) || 0;
-      const sumCell = row.querySelector('.col-sum');
-      if (sumCell) sumCell.textContent = price > 0 ? formatCurrency(price * qty) : '—';
-    }
-    // Odswiez SUMA w stopce
-    const total = items.reduce((sum, it) => sum + (parseFloat(it.unitPrice) || 0) * (it.quantity || 1), 0);
-    const tfoot = itemsContainer.querySelector('tfoot .col-sum strong');
-    if (tfoot) tfoot.textContent = formatCurrency(total);
-  });
-
-  const form = document.getElementById('ownInvoiceStep3Form');
-  form.querySelector('[data-action="back-own-invoice-step2"]')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openOwnInvoiceStep2(step2Data);
-  });
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const itemsData = items.filter((it) => parseFloat(it.unitPrice) > 0).map((it) => ({
-      description: it.description || step2Data.title,
-      quantity: it.quantity || 1,
-      unitPrice: parseFloat(it.unitPrice) || 0,
-    }));
-
-    if (itemsData.length === 0) {
-      window.alert('Dodaj co najmniej jedna pozycje z kwota > 0.');
-      return;
-    }
-
-    const total = itemsData.reduce((s, it) => s + it.unitPrice * it.quantity, 0);
-    const formData = new FormData(form);
-    const notes = String(formData.get('notes') || '').trim();
-    const skipAccounting = !!formData.get('skipAccounting');
-    const subtractFromBudget = skipAccounting ? false : !formData.get('skipBudget');
-
-    if (isEdit) {
-      // Tryb edycji – aktualizuj istniejącą fakturę
-      existingInvoice.title = step2Data.title;
-      existingInvoice.month = step2Data.month;
-      existingInvoice.issueDate = step2Data.issueDate;
-      existingInvoice.saleDate = step2Data.issueDate;
-      existingInvoice.vatMode = step2Data.vatMode;
-      existingInvoice.buyerSnapshot = {
-        name: firm.name,
-        nip: firm.nip,
-        address1: firm.address1,
-        address2: firm.address2,
-        phone: firm.phone,
-        email: firm.email,
-      };
-      existingInvoice.issuerSnapshot = { ...state.settings.issuer };
-      existingInvoice.notes = notes;
-      existingInvoice.subtractFromBudget = subtractFromBudget;
-      existingInvoice.skipAccounting = skipAccounting;
-      existingInvoice.amount = roundCurrency(total);
-      existingInvoice.items = itemsData;
-      existingInvoice.attachmentIds = existingInvoice.attachmentIds || [];
-
-      closeModal();
-      openInvoicePreview({
-        invoice: existingInvoice,
-        firm,
-        issuer: state.settings.issuer,
-        onSave: () => {
-          firm.updatedAt = new Date().toISOString();
-          state.ui.selectedFirmId = firm.id;
-          appendFirmHistory(firm, {
-            area: 'invoice',
-            action: 'edit',
-            title: 'Zmieniono fakturę własną',
-            amount: existingInvoice.amount,
-            meta: { period: monthLabel(existingInvoice.month) },
-          });
-          persist();
-          render();
-        },
-        onCancel: () => {
-          openOwnInvoiceStep3(step2Data, existingInvoice);
-        },
-      });
-    } else {
-      // Nowa faktura
-      const invoice = {
-        id: uid(),
-        kind: 'own',
-        source: 'system',
-        number: nextInvoiceNumber(step2Data.issueDate),
-        month: step2Data.month,
-        issueDate: step2Data.issueDate,
-        saleDate: step2Data.issueDate,
-        dueDate: null,
-        status: 'issued',
-        paidBy: null,
-        vatMode: step2Data.vatMode,
-        title: step2Data.title,
-        buyerSnapshot: {
-          name: firm.name,
-          nip: firm.nip,
-          address1: firm.address1,
-          address2: firm.address2,
-          phone: firm.phone,
-          email: firm.email,
-        },
-        issuerSnapshot: { ...state.settings.issuer },
-        notes,
-        subtractFromBudget,
-        skipAccounting,
-        amount: roundCurrency(total),
-        items: itemsData,
-        attachmentIds: [],
-        createdAt: new Date().toISOString(),
-      };
-
-      closeModal();
-      openInvoicePreview({
-        invoice,
-        firm,
-        issuer: state.settings.issuer,
-        onSave: () => {
-          const number = nextInvoiceNumber(invoice.issueDate, true);
-          if (!number) {
-            window.alert('Nie można zapisać faktury z datą wcześniejszą niż ostatnia faktura w tym roku.');
-            return;
-          }
-          invoice.number = number;
-          firm.invoices.push(invoice);
-          firm.updatedAt = new Date().toISOString();
-          state.ui.selectedFirmId = firm.id;
-          appendFirmHistory(firm, {
-            area: 'invoice',
-            action: 'create',
-            title: 'Dodano fakturę własną',
-            amount: invoice.amount,
-            meta: { period: monthLabel(invoice.month) },
-          });
-          persist();
-          render();
-        },
-        onCancel: () => {
-          openOwnInvoiceStep3(step2Data);
-        },
-      });
-    }
-  });
+  openExternalInvoiceForm(invoice);
 }
 
 function openExternalInvoiceForm(existingInvoice = null) {
@@ -910,7 +531,7 @@ function openExternalInvoiceForm(existingInvoice = null) {
   const firmId = firm.id;
   const isEdit = Boolean(existingInvoice);
   const addedDate = warsawDateKey();
-  const { months } = getInvoiceMonthOptions();
+  const { months } = getInvoiceMonthOptions(firm, state.ui.selectedMonth);
   const monthOptions = [...new Set([addedDate.slice(0, 7), ...months])].sort().reverse();
 
   openModal(
@@ -1289,36 +910,23 @@ function handleClick(event) {
   const { action } = target.dataset;
 
   if (action === 'close-modal') return closeModal();
-  if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'budget';
-    persist();
-    return navigateTo('budzet.html', state);
-  }
-  if (action === 'finance-nav') {
-    const value = target.dataset.tab || '';
-    if (value === 'invoices') return;
-    if (value === 'balance') return navigateTo('portfel.html', state);
-    if (value === 'compensation') {
-      state.ui.activeTab = 'compensation';
-      persist();
-      return navigateTo('budzet.html', state);
-    }
-    return;
-  }
-
   // Zamknij menu akcji po kliknieciu dowolnej akcji (oprocz toggle)
   if (action !== 'toggle-actions' && action !== 'toggle-global-actions' && action !== 'toggle-display-filter') {
     document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
   }
 
-  // Navigation
-  if (action === 'nav-faktury') return; // already here
-  if (action === 'nav-portfel') return navigateTo('portfel.html', state);
-
   if (action === 'issue-invoice') return openExternalInvoiceForm();
-  if (action === 'open-own-invoice') {
-    closeModal();
-    return setTimeout(() => openOwnInvoiceStep2(), 100);
+  if (action === 'open-own-invoice' || action === 'add-global-own-invoice') {
+    const invoiceFirm = action === 'open-own-invoice' ? firm : null;
+    if (!invoiceFirm && (action === 'open-own-invoice' || !state.firms.length)) return;
+    return openOwnInvoiceForm({
+      state,
+      firm: invoiceFirm,
+      onSave: () => {
+        persist();
+        render();
+      },
+    });
   }
 
   if (action === 'select-month-dropdown') {
@@ -1535,14 +1143,7 @@ function handleClick(event) {
     if (!result) return;
     closeModal();
     document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
-    // Tymczasowo przelacz na firme
-    const prevFirmId = state.ui.selectedFirmId;
-    state.ui.selectedFirmId = result.firm.id;
-    firm = result.firm;
-    openInvoiceEdit(result.invoice);
-    // Przywroc poprzednie ustawienie po otwarciu modala
-    state.ui.selectedFirmId = prevFirmId;
-    return;
+    return openInvoiceEdit(result.invoice, result.firm);
   }
   if (action === 'download-global-attachment') {
     const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
@@ -1607,50 +1208,21 @@ function handleClick(event) {
   }
   if (action === 'delete-invoice') return void deleteInvoice(target.dataset.id);
   if (action === 'open-attachment') return void openAttachmentById(target.dataset.attachmentId);
-  if (action === 'add-wallet-expense') return navigateTo('portfel.html', state);
-  if (action === 'add-wallet-income') return navigateTo('portfel.html', state);
+  if (firm && (action === 'add-wallet-expense' || action === 'add-wallet-income')) return navigateTo('balance', firm.id);
 }
 
 // --- Render ---
 function render() {
   firm = getSelectedFirm(state);
-  if (!firm) {
-    state.ui.selectedFirmId = null;
-    try {
-      root.innerHTML = renderAllOwnInvoicesView();
-      // Minimalny topbar dla widoku globalnego
-      const topbar = document.getElementById('topbarContent');
-      if (topbar) {
-        topbar.innerHTML = `
-          <div class="topbar-grid">
-            <div class="topbar-grid-left">
-              <div class="tab-row">
-                <a class="tab-button" href="budzet.html">Klienci</a>
-                <span class="tab-button is-active">Moje faktury</span>
-              </div>
-            </div>
-            <div class="topbar-grid-center"></div>
-            <div class="topbar-grid-right"></div>
-          </div>
-        `;
-      }
-    } catch (e) {
-      root.innerHTML = `
-        <div style="padding: 40px; color: #f44; font-family: monospace;">
-          <h2>Blad renderowania</h2>
-          <pre>${escapeHtml(e.message)}</pre>
-        </div>
-      `;
-    }
-    return;
-  }
-
-  // Zapewnij, że selectedMonth jest ustawiony, zanim wyrenderujemy faktury
-  ensureSelectedMonth(firm, state);
+  const section = state.ui.activeTab;
+  if (!firm && section !== 'my-invoices') return window.location.replace(PANEL_HOME_PATH);
 
   try {
-    root.innerHTML = renderFirmSelector();
-    updateTopbar(state, 'invoices');
+    if (firm) ensureSelectedMonth(firm, state);
+    root.innerHTML = firm ? renderFirmSelector() : renderAllOwnInvoicesView();
+    updateTopbar(state, section);
+    setPanelTitle(section, firm);
+    rememberContext(state);
   } catch (e) {
     root.innerHTML = `
       <div style="padding: 40px; color: #f44; font-family: monospace;">
@@ -1679,10 +1251,7 @@ document.body.addEventListener('change', (event) => {
   const firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
   if (firmTarget) {
     if (!state.firms.some((item) => item.id === firmTarget.value)) return;
-    state.ui.selectedFirmId = firmTarget.value;
-    state.ui.selectedMonth = '__all__';
-    persist();
-    return render();
+    return navigateTo('invoices', firmTarget.value);
   }
 
   const target = event.target.closest('[data-action="select-month-dropdown"]');
@@ -1694,31 +1263,18 @@ document.body.addEventListener('change', (event) => {
   render();
 });
 
-if (sessionStorage.getItem('ijanicki_firma_loggedIn') !== 'true') {
-  window.location.href = 'index.html';
-} else {
-  initSyncIndicator();
-  syncFromCloud().then(() => {
-    state = initializeState();
-    restoreContext(state);
-    render();
-    // Przywróć podgląd faktury po odświeżeniu strony
+render();
+
+// Przywróć podgląd faktury podczas odświeżenia tego samego widoku.
+const previewKey = 'ijanicki_firma_previewInvoice';
+const rawPreview = sessionStorage.getItem(previewKey);
+if (rawPreview) {
+  sessionStorage.removeItem(previewKey);
   try {
-    const raw = sessionStorage.getItem('ijanicki_firma_previewInvoice');
-    if (raw) {
-      sessionStorage.removeItem('ijanicki_firma_previewInvoice');
-      const saved = JSON.parse(raw);
-      if (saved.invoice && saved.issuer) {
-        const restoredFirm = saved.firm?.id
-          ? state.firms.find(f => f.id === saved.firm.id) || saved.firm
-          : saved.firm;
-        openInvoicePreview({
-          invoice: saved.invoice,
-          firm: restoredFirm,
-          issuer: saved.issuer,
-        });
-      }
+    const saved = JSON.parse(rawPreview);
+    if (saved.invoice && saved.issuer && (state.ui.activeTab === 'my-invoices' || saved.firm?.id === firm?.id)) {
+      const restoredFirm = state.firms.find((item) => item.id === saved.firm?.id) || saved.firm;
+      openInvoicePreview({ invoice: saved.invoice, firm: restoredFirm, issuer: saved.issuer });
     }
   } catch (_) { /* ignoruj błędy parsowania */ }
-  });
 }

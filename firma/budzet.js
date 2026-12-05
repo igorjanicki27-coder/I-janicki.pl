@@ -8,9 +8,6 @@ import {
   uid,
 } from './logic.js?v=25';
 import {
-  getAttachment,
-  loadState,
-  syncFromCloud,
   flushSync,
 } from './storage.js?v=38';
 import {
@@ -27,7 +24,7 @@ import {
   firmDisplayName,
   statCard,
   getSettlementMeta,
-  initializeState,
+  loadPanelState,
   persistState,
   getSelectedFirm,
   ensureSelectedMonth,
@@ -38,13 +35,13 @@ import {
   textareaField,
   modalActions,
   updateTopbar,
-  applyPostAlertState,
+  updateSectionAlerts,
   renderFirmList,
   navigateTo,
-  restoreContext,
-  initSyncIndicator,
+  rememberContext,
+  setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=49';
+} from './core.js?v=52';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
   changeCompensationSchedule,
@@ -63,22 +60,14 @@ import {
   getBudgetPlan,
   getBudgetSpent,
 } from './budget-schedule.mjs?v=1';
-import { openInvoicePreview } from './invoice.js?v=26';
 import { isIrregularPostFrequency, normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { isOpenIrregularPost, isPostDate, overduePostTabs, postSlots, postTodayKey } from './post-schedule.mjs?v=3';
 import { markPostTabDeleted } from './post-state.mjs?v=1';
+import { LOGIN_PATH, PANEL_HOME_PATH } from './routes.mjs?v=2';
+import { logout } from './auth.js?v=20';
 
 // --- State ---
-let state = initializeState();
-const shouldRestoreFirmContext = shouldRestorePanelContext();
-applyPanelEntryContext(state);
-
-// Gdy nie ma wybranej firmy, zawsze pokazuj liste firm (nigdy 'Moje faktury')
-if (!state.ui.selectedFirmId) {
-  state.ui.activeGlobalTab = 'firms';
-} else {
-  state.ui.activeGlobalTab ||= 'firms';
-}
+let state = await loadPanelState();
 
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
@@ -90,56 +79,9 @@ const postCollectionStatus = new Map();
 const postTitleSaves = new Map();
 const requestedPostTitles = new WeakMap();
 
-function shouldRestorePanelContext() {
-  const navEntry = performance.getEntriesByType('navigation')[0];
-  if (navEntry?.type === 'reload') {
-    return Boolean(sessionStorage.getItem('ijanicki_firma_activeFirm'));
-  }
-
-  if (!document.referrer) return false;
-
-  try {
-    const referrer = new URL(document.referrer);
-    if (referrer.origin !== window.location.origin) return false;
-    return /\/firma\/(faktury|portfel)\.html$/.test(referrer.pathname);
-  } catch (_) {
-    return false;
-  }
-}
-
-function applyPanelEntryContext(nextState) {
-  if (shouldRestoreFirmContext) {
-    restoreContext(nextState);
-    if (!['budget', 'posts', 'compensation'].includes(nextState.ui.activeTab)) nextState.ui.activeTab = 'budget';
-    return;
-  }
-
-  sessionStorage.removeItem('ijanicki_firma_activeFirm');
-  sessionStorage.removeItem('ijanicki_firma_activeMonth');
-  sessionStorage.removeItem('ijanicki_firma_activeTab');
-  nextState.ui.selectedFirmId = null;
-  nextState.ui.selectedMonth = '__all__';
-  nextState.ui.activeTab = 'budget';
-  nextState.ui.activeGlobalTab = 'firms';
-}
-
-// Back button — clear firm context and reload to show firm list
-document.querySelector('.back-to-company')?.addEventListener('click', () => {
-  sessionStorage.removeItem('ijanicki_firma_activeFirm');
-  sessionStorage.removeItem('ijanicki_firma_activeMonth');
-  sessionStorage.removeItem('ijanicki_firma_activeTab');
-  state.ui.selectedFirmId = null;
-  state.ui.activeGlobalTab = 'firms';
-  persistState(state);
-  window.location.reload();
-});
-
 function persist() {
   state = persistState(state);
-  // Sync context to sessionStorage for other pages
-  sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId || '');
-  sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
-  sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'budget');
+  rememberContext(state);
 }
 
 function persistAndFlush() {
@@ -360,151 +302,6 @@ function normalizeTopicText(value) {
     .replace(/[^a-z0-9\s-]/g, ' ')
     .split(/\s+/)
     .filter((word) => word.length > 2);
-}
-
-// ---------------------------------------------------------------------------
-// period filter helper
-// ---------------------------------------------------------------------------
-
-function findInvoiceGlobal(invoiceId, firmId) {
-  const f = state.firms.find(function(x) { return x.id === firmId; });
-  if (!f) return null;
-  const inv = f.invoices.find(function(x) { return x.id === invoiceId; });
-  if (!inv) return null;
-  return { invoice: inv, firm: f };
-}
-
-async function openAttachmentById(id) {
-  const attachment = await getAttachment(id);
-  if (!attachment || !attachment.blob) {
-    window.alert('Nie udalo sie odczytac pliku.');
-    return;
-  }
-  const url = URL.createObjectURL(attachment.blob);
-  window.open(url, '_blank', 'noopener,noreferrer');
-  setTimeout(function() { URL.revokeObjectURL(url); }, 60000);
-}
-
-function openInvoiceDetailModal(invoice, firm) {
-  const items = invoice.items || [];
-  const kindLabel = invoice.kind === 'own' ? 'Wlasna' : 'Zewnetrzna';
-  const paidLabel = invoice.paidBy === 'me' ? 'Oplacilem ja' : invoice.paidBy === 'client' ? 'Oplacil klient' : 'Nieoplacona';
-  const itemsHtml = items.length === 0
-    ? '<p style="text-align:center;color:var(--text-dim);padding:12px">Brak pozycji.</p>'
-    : '<table class="data-table" style="margin:0">' +
-        '<thead><tr>' +
-          '<th style="width:40px">Lp.</th>' +
-          '<th>Opis</th>' +
-          '<th style="width:80px;text-align:right">Ilosc</th>' +
-          '<th style="width:120px;text-align:right">Cena</th>' +
-          '<th style="width:120px;text-align:right">Wartosc</th>' +
-        '</tr></thead>' +
-        '<tbody>' +
-          items.map(function(item, i) {
-            return '<tr>' +
-              '<td>' + (i + 1) + '</td>' +
-              '<td>' + escapeHtml(item.description || '-') + '</td>' +
-              '<td style="text-align:right">' + (item.quantity || 1) + '</td>' +
-              '<td style="text-align:right">' + formatCurrency(item.unitPrice) + '</td>' +
-              '<td style="text-align:right">' + formatCurrency((item.unitPrice || 0) * (item.quantity || 1)) + '</td>' +
-            '</tr>';
-          }).join('') +
-        '</tbody>' +
-        '<tfoot style="border-top:2px solid var(--border);">' +
-          '<tr>' +
-            '<td colspan="4" style="text-align:right;font-weight:700">RAZEM:</td>' +
-            '<td style="text-align:right;font-weight:700">' + formatCurrency(invoice.amount) + '</td>' +
-          '</tr>' +
-        '</tfoot>' +
-      '</table>';
-
-  const html = '<div style="display:flex;flex-direction:column;gap:12px">' +
-    '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px">' +
-      '<div>' +
-        '<strong>' + escapeHtml(invoice.number || '-') + '</strong>' +
-        '<span class="kind-badge kind-' + invoice.kind + '" style="margin-left:8px">' + kindLabel + '</span>' +
-      '</div>' +
-      '<div style="font-size:13px;color:var(--text-dim)">' +
-        escapeHtml(invoice.title || '') +
-        (invoice.kind === 'external' && invoice.vendor ? ' &middot; ' + escapeHtml(invoice.vendor) : '') +
-      '</div>' +
-      '<div style="font-size:13px;color:var(--text-dim)">' +
-        formatDate(invoice.issueDate) + ' &middot; ' + paidLabel + ' &middot; Firma: ' + escapeHtml(firmDisplayName(firm)) +
-      '</div>' +
-    '</div>' +
-    itemsHtml +
-    (invoice.notes ? '<div style="border-top:1px solid var(--border);padding-top:8px;font-size:13px;color:var(--text-dim)"><strong>Notatki:</strong> ' + escapeHtml(invoice.notes) + '</div>' : '') +
-  '</div>';
-  openModal('Szczegoly faktury — ' + (invoice.number || '-'), html, { wide: true });
-}
-
-function renderAllOwnInvoices() {
-  // Zbierz wszystkie faktury wlasne ze wszystkich firm
-  var allOwn = [];
-  for (var fi = 0; fi < state.firms.length; fi++) {
-    var f = state.firms[fi];
-    for (var ii = 0; ii < f.invoices.length; ii++) {
-      var inv = f.invoices[ii];
-      if (inv.kind === 'own' && inv.status !== 'cancelled') {
-        allOwn.push({ invoice: inv, firm: f });
-      }
-    }
-  }
-  allOwn.sort(function(a, b) { return (b.invoice.issueDate || '').localeCompare(a.invoice.issueDate || ''); });
-
-  return '<div class="firm-list-page">' +
-    '<div class="list-page-head">' +
-      '<div>' +
-        '<p class="eyebrow">Moje faktury</p>' +
-        '<h1>Wszystkie faktury wlasne</h1>' +
-      '</div>' +
-      '<div style="font-size:13px;color:var(--text-dim)">' +
-        'Lacznie: <strong>' + allOwn.length + '</strong> faktur z <strong>' + new Set(allOwn.map(function(x) { return x.firm.id; })).size + '</strong> firm' +
-      '</div>' +
-    '</div>' +
-    (allOwn.length === 0 ?
-      '<div class="empty-block"><p>Brak faktur wlasnych. Dodaj pierwsza firme i wystaw fakture.</p></div>' :
-      '<div class="table-wrap">' +
-        '<table class="data-table invoice-table">' +
-          '<thead><tr>' +
-            '<th class="col-lp">Lp.</th>' +
-            '<th class="col-date">Data</th>' +
-            '<th class="col-title">Tytul</th>' +
-            '<th class="col-number">Nr FV</th>' +
-            '<th class="col-amount">Kwota</th>' +
-            '<th>Firma</th>' +
-            '<th class="col-kind">Status</th>' +
-            '<th class="col-actions">Akcje</th>' +
-          '</tr></thead>' +
-          '<tbody>' +
-            allOwn.map(function(item, i) {
-              var paid = item.invoice.paidBy === 'me' || item.invoice.paidBy === 'client';
-              var statusLabel = paid ? (item.invoice.paidBy === 'me' ? 'Oplacona' : 'Oplac. klient') : 'Nieoplacona';
-              var statusTone = paid ? 'tone-mint' : 'tone-amber';
-              return '<tr>' +
-                '<td class="col-lp">' + (i + 1) + '</td>' +
-                '<td class="col-date">' + formatDate(item.invoice.issueDate) + '</td>' +
-                '<td class="col-title"><strong>' + escapeHtml(item.invoice.title || '-') + '</strong></td>' +
-                '<td class="col-number">' + escapeHtml(item.invoice.number || '-') + '</td>' +
-                '<td class="col-amount">' + formatCurrency(item.invoice.amount) + '</td>' +
-                '<td>' + escapeHtml(firmDisplayName(item.firm)) + '</td>' +
-                '<td class="col-kind"><span class="' + statusTone + '">' + statusLabel + '</span></td>' +
-                '<td class="col-actions">' +
-                  '<div class="actions-dropdown">' +
-                    '<button class="mini-button actions-toggle" type="button" data-action="toggle-global-actions" data-inv="' + item.invoice.id + '" data-firm="' + item.firm.id + '" title="Akcje">⋯</button>' +
-                    '<div class="actions-menu" data-global-actions-menu="' + item.invoice.id + '">' +
-                      '<button class="table-action-btn" type="button" data-action="preview-global-invoice" data-inv="' + item.invoice.id + '" data-firm="' + item.firm.id + '" title="Podglad faktury">' + icon('eye') + ' Podglad</button>' +
-                      '<button class="table-action-btn" type="button" data-action="view-global-invoice" data-inv="' + item.invoice.id + '" data-firm="' + item.firm.id + '" title="Szczegoly">' + icon('file') + ' Szczegoly</button>' +
-                      (item.invoice.attachmentIds && item.invoice.attachmentIds.length ? '<button class="table-action-btn" type="button" data-action="download-global-attachment" data-inv="' + item.invoice.id + '" data-firm="' + item.firm.id + '" title="Pobierz">' + icon('download') + ' Pobierz</button>' : '') +
-                    '</div>' +
-                  '</div>' +
-                '</td>' +
-              '</tr>';
-            }).join('') +
-          '</tbody>' +
-        '</table>' +
-      '</div>') +
-    '</div>';
 }
 
 // --- Rendering ---
@@ -736,7 +533,6 @@ function renderFirmContextHeader(firm, ledger, selectedMonth) {
   return `
     <section class="firm-context-header">
       <div class="firm-context-main">
-        <button class="ghost-button compact-button" type="button" data-action="back-to-list">${icon('arrowLeft')}Klienci</button>
         <div>
           <h2>${escapeHtml(firmDisplayName(firm))}</h2>
         </div>
@@ -784,7 +580,6 @@ function renderBudgetPage(firm) {
         <section class="section-band overview-panel">
           <div class="panel-head space-between">
             <div class="firm-context-main">
-              <button class="ghost-button compact-button" type="button" data-action="back-to-list">${icon('arrowLeft')}Klienci</button>
               <div>
                 <h2>Budżet</h2>
                 <p class="table-note">${escapeHtml(firmDisplayName(firm))}</p>
@@ -1174,8 +969,7 @@ function queueIrregularPostSave(row, firmId) {
 function refreshPostAlerts(firmId) {
   const currentFirm = getSelectedFirm(state);
   if (currentFirm?.id !== firmId) return;
-  const topbarButton = document.querySelector('[data-action="switch-firm-tab"][data-tab="posts"]');
-  applyPostAlertState(topbarButton, currentFirm);
+  updateSectionAlerts(currentFirm);
   const overdueIds = new Set(overduePostTabs(currentFirm).map((tab) => tab.id));
   for (const button of document.querySelectorAll('[data-action="select-post-tab"]')) {
     button.closest('.post-tab-card').classList.toggle('is-overdue', overdueIds.has(button.dataset.id));
@@ -2048,22 +1842,29 @@ function openFirmModal(firm = null) {
       : [...state.firms, nextFirm];
 
     state.ui.selectedFirmId = firmId;
-    if (!firm) state.ui.activeTab = 'budget';
+    if (state.ui.activeTab === 'firms') {
+      state.ui.selectedMonth = '__all__';
+      state.ui.activePostTabId = null;
+      state.ui.postSearch = '';
+      closeModal();
+      await persistAndFlush();
+      return navigateTo('budget', firmId);
+    }
     persist();
     closeModal();
     render();
   });
 
   if (firm) {
-    document.getElementById('deleteFirmButton')?.addEventListener('click', () => {
+    document.getElementById('deleteFirmButton')?.addEventListener('click', async () => {
       if (!window.confirm(`Usunac firme "${firmDisplayName(firm)}" razem z miesiacami, saldem, wydatkami i fakturami?`)) {
         return;
       }
       state.firms = state.firms.filter((item) => item.id !== firm.id);
-      state.ui.selectedFirmId = state.firms[0]?.id || null;
-      state.ui.selectedMonth = state.firms[0] ? '__all__' : null;
-      persist();
+      state.ui.selectedFirmId = null;
+      await persistAndFlush();
       closeModal();
+      if (state.ui.activeTab !== 'firms') return window.location.replace(PANEL_HOME_PATH);
       render();
     });
   }
@@ -2456,51 +2257,33 @@ async function handleClick(event) {
     return;
   }
 
+  const sectionLink = event.target.closest('[data-panel-section]');
+  const pendingPost = postTitleSaves.get(state.ui.selectedFirmId);
+  if (sectionLink && pendingPost && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
+    event.preventDefault();
+    try {
+      await pendingPost;
+    } finally {
+      window.location.assign(sectionLink.href);
+    }
+    return;
+  }
+
   const target = event.target.closest('[data-action]');
   if (!target) return;
 
   const { action } = target.dataset;
   const firm = getSelectedFirm(state);
 
+  if (action === 'logout') {
+    logout();
+    return window.location.replace(LOGIN_PATH);
+  }
   if (action === 'close-modal') return closeModal();
   if (action === 'edit-budget-schedule' && firm) return openBudgetModal(firm);
   if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, target.dataset.start);
   if (action === 'add-firm') return openFirmModal();
   if (action === 'edit-firm') return openFirmModal(firm);
-  if (action === 'back-to-list') {
-    sessionStorage.removeItem('ijanicki_firma_activeFirm');
-    sessionStorage.removeItem('ijanicki_firma_activeMonth');
-    sessionStorage.removeItem('ijanicki_firma_activeTab');
-    state.ui.selectedFirmId = null;
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeTab = 'budget';
-    state.ui.activeGlobalTab = 'firms';
-    persist();
-    return render();
-  }
-  if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'budget';
-    postYear = null;
-    persist();
-    render();
-    return;
-  }
-  if (action === 'finance-nav') {
-    const value = target.dataset.tab || '';
-    if (value === 'invoices') return navigateTo('faktury.html', state);
-    if (value === 'balance') return navigateTo('portfel.html', state);
-    if (value === 'compensation') {
-      state.ui.activeTab = 'compensation';
-      persist();
-      render();
-    }
-    return;
-  }
-
-  // Navigation
-  if (action === 'nav-faktury') return navigateTo('faktury.html', state);
-  if (action === 'nav-portfel') return navigateTo('portfel.html', state);
-
   if (action === 'edit-firm-from-list') {
     const found = state.firms.find((item) => item.id === target.dataset.id);
     if (found) return openFirmModal(found);
@@ -2511,69 +2294,8 @@ async function handleClick(event) {
     if (!found) return;
     if (!window.confirm(`Usunac firme "${found.name}" razem z miesiacami, saldem, wydatkami i fakturami?`)) return;
     state.firms = state.firms.filter((item) => item.id !== found.id);
-    if (state.ui.selectedFirmId === found.id) {
-      state.ui.selectedFirmId = state.firms[0]?.id || null;
-      state.ui.selectedMonth = state.firms[0] ? '__all__' : null;
-    }
     persist();
     return render();
-  }
-  if (action === 'select-firm') {
-    state.ui.selectedFirmId = target.dataset.id;
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeTab = 'budget';
-    state.ui.activePostTabId = null;
-    postYear = null;
-    budgetYear = null;
-    state.ui.activeMonthTab = 'overview';
-    state.ui.activeGlobalTab = 'firms';
-    persist();
-    return render();
-  }
-  if (action === 'switch-global-tab') {
-    state.ui.activeGlobalTab = target.dataset.tab;
-    state.ui.selectedFirmId = null;
-    persist();
-    return render();
-  }
-  if (action === 'preview-global-invoice') {
-    var inv = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
-    if (inv) {
-      openInvoicePreview({ invoice: inv.invoice, firm: inv.firm, issuer: state.settings.issuer });
-    }
-    return;
-  }
-  if (action === 'view-global-invoice') {
-    var inv = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
-    if (inv) {
-      openInvoiceDetailModal(inv.invoice, inv.firm);
-    }
-    return;
-  }
-  if (action === 'download-global-attachment') {
-    var inv = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
-    if (inv && inv.invoice.attachmentIds && inv.invoice.attachmentIds.length) {
-      for (var i = 0; i < inv.invoice.attachmentIds.length; i++) {
-        void openAttachmentById(inv.invoice.attachmentIds[i]);
-      }
-    }
-    return;
-  }
-  if (action === 'toggle-global-actions') {
-    var menu = document.querySelector('[data-global-actions-menu="' + target.dataset.inv + '"]');
-    if (!menu) return;
-    document.querySelectorAll('.actions-menu.open').forEach(function(m) {
-      if (m !== menu) m.classList.remove('open');
-    });
-    var isOpen = menu.classList.contains('open');
-    if (!isOpen) {
-      var btn = target.closest('.actions-toggle') || target;
-      var rect = btn.getBoundingClientRect();
-      menu.style.left = Math.max(8, rect.right - 180) + 'px';
-      menu.style.top = (rect.bottom + 4) + 'px';
-    }
-    menu.classList.toggle('open');
-    return;
   }
   if (action === 'add-balance-plus') return openBalanceEntryModal(null, 'plus');
   if (action === 'add-balance-minus') return openBalanceEntryModal(null, 'minus');
@@ -2621,7 +2343,7 @@ async function handleClick(event) {
     return render();
   }
   if (action === 'add-wallet-expense') {
-    navigateTo('portfel.html', state);
+    navigateTo('balance', firm.id);
     return;
   }
   if (action === 'add-wallet-income') {
@@ -2644,7 +2366,7 @@ async function handleClick(event) {
     return render();
   }
   if (action === 'issue-invoice') {
-    navigateTo('faktury.html', state);
+    navigateTo('invoices', firm.id);
     return;
   }
   if (action === 'select-post-tab') {
@@ -2744,20 +2466,14 @@ async function handleClick(event) {
 function render() {
   try {
     const firm = getSelectedFirm(state);
-    if (firm && state.ui.selectedFirmId) {
-      root.innerHTML = renderFirmDetail();
-      updateTopbar(state, state.ui.activeTab || 'budget');
-    } else if (state.ui.activeGlobalTab === 'my-invoices') {
-      state.ui.selectedFirmId = null;
-      root.innerHTML = renderAllOwnInvoices();
-      updateTopbar(state, state.ui.activeTab || 'budget');
-      document.querySelector('[data-action="switch-global-tab"][data-tab="firms"]')?.classList.remove('is-active');
-      document.querySelector('[data-action="switch-global-tab"][data-tab="my-invoices"]')?.classList.add('is-active');
-    } else {
-      state.ui.selectedFirmId = null;
-      root.innerHTML = renderFirmList(state);
-      updateTopbar(state, state.ui.activeTab || 'budget');
-    }
+    if (!firm && state.ui.activeTab !== 'firms') return window.location.replace(PANEL_HOME_PATH);
+
+    root.innerHTML = firm ? renderFirmDetail() : renderFirmList(state);
+    updateTopbar(state, state.ui.activeTab, {
+      beforeSectionChange: () => postTitleSaves.get(firm?.id),
+    });
+    setPanelTitle(state.ui.activeTab, firm);
+    rememberContext(state);
   } catch (e) {
     root.innerHTML = `
       <div style="padding: 40px; color: #f44; font-family: monospace;">
@@ -2779,7 +2495,7 @@ document.body.addEventListener('click', function(event) {
   }
 });
 
-document.body.addEventListener('change', (event) => {
+document.body.addEventListener('change', async (event) => {
   const yearPicker = event.target.closest('[data-action="select-budget-year"]');
   if (yearPicker && yearPicker.selectedOptions.length) {
     budgetYear = Number(yearPicker.value);
@@ -2806,15 +2522,14 @@ document.body.addEventListener('change', (event) => {
   }
   const firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
   if (firmTarget) {
-    if (!state.firms.some((item) => item.id === firmTarget.value)) return;
-    state.ui.selectedFirmId = firmTarget.value;
-    postYear = null;
-    budgetYear = null;
-    compensationUpcomingCount = 3;
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeMonthTab = 'overview';
-    persist();
-    return render();
+    const firmId = firmTarget.value;
+    if (!state.firms.some((item) => item.id === firmId)) return;
+    try {
+      await postTitleSaves.get(state.ui.selectedFirmId);
+    } finally {
+      navigateTo(state.ui.activeTab, firmId);
+    }
+    return;
   }
 
   const target = event.target.closest('[data-action="select-month-dropdown"]');
@@ -2843,17 +2558,4 @@ document.body.addEventListener('keydown', (event) => {
   event.target.blur();
 });
 
-// Sprawdz czy zalogowany
-if (sessionStorage.getItem('ijanicki_firma_loggedIn') !== 'true') {
-  window.location.href = 'index.html';
-} else {
-  initSyncIndicator();
-  syncFromCloud().then(() => {
-    // Po synchronizacji z chmury, przeładuj stan z localStorage
-    // (syncFromCloud zapisuje do localStorage, ale nie aktualizuje
-    // lokalnej zmiennej state, przez co render() widział pusty stan)
-    state = initializeState();
-    applyPanelEntryContext(state);
-    render();
-  });
-}
+render();

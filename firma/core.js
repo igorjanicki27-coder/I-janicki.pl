@@ -17,11 +17,13 @@ import {
   onSyncChange,
   setSyncFirm,
   flushSync,
+  syncFromCloud,
 } from './storage.js?v=38';
 import { getBudgetPlan, getBudgetSpent } from './budget-schedule.mjs?v=1';
 import { getCompensationReminderStatus, warsawDateKey } from './compensation-reminders.mjs?v=3';
 import { overduePostTabs as findOverduePostTabs } from './post-schedule.mjs?v=3';
 import { loadFirmPostCollections } from './post-storage.js?v=13';
+import { PANEL_HOME_PATH, OWN_INVOICES_PATH, clientPath, readPanelRoute } from './routes.mjs?v=2';
 
 // --- Icons ---
 export function icon(name) {
@@ -73,6 +75,14 @@ export function initializeState() {
   state.ui.activeMonthTab ||= 'overview';
   state.ui.activeInvoiceTab ||= 'own';
   state.ui.invoiceStatusFilter ||= 'all';
+  return state;
+}
+
+export async function loadPanelState() {
+  initSyncIndicator();
+  await syncFromCloud();
+  const state = initializeState();
+  restoreContext(state);
   return state;
 }
 
@@ -190,23 +200,22 @@ function countUnpaidInvoices(firm) {
   return (firm.invoices || []).filter((invoice) => invoice.status !== 'cancelled' && !invoice.paidBy).length;
 }
 
-function postAlertTitle(overdueTabs) {
-  if (!overdueTabs.length) return 'Posty';
-  return `Po terminie: ${overdueTabs.map((tab) => tab.name || 'Podzakładka bez nazwy').join(', ')}`;
-}
-
-export function applyPostAlertState(button, firm) {
-  if (!button) return;
+export function updateSectionAlerts(firm) {
+  const picker = document.querySelector('.section-picker');
+  if (!picker) return;
   const overdueTabs = findOverduePostTabs(firm);
-  const title = postAlertTitle(overdueTabs);
-  const badge = button.querySelector('.tab-alert-count');
-  button.classList.toggle('has-alert', overdueTabs.length > 0);
-  button.title = overdueTabs.length ? title : '';
-  button.setAttribute('aria-label', title);
-  if (badge) {
-    badge.textContent = String(overdueTabs.length);
-    badge.hidden = overdueTabs.length === 0;
-  }
+  const overduePosts = overdueTabs.length;
+  const hasCompensationAlert = getCompensationReminderStatus(firm).hasAlert;
+  const description = [
+    overduePosts ? `Posty po terminie: ${overdueTabs.map((tab) => tab.name || 'Podzakładka bez nazwy').join(', ')}` : '',
+    hasCompensationAlert ? 'Zaległe płatności wynagrodzeń' : '',
+  ].filter(Boolean).join('. ');
+
+  picker.querySelector('option[value="posts"]').textContent = overduePosts ? `Posty (${overduePosts})` : 'Posty';
+  picker.querySelector('option[value="compensation"]').textContent = hasCompensationAlert ? 'Wynagrodzenia (!)' : 'Wynagrodzenia';
+  picker.querySelector('#sectionPickerAlerts').textContent = description;
+  picker.classList.toggle('has-alert', Boolean(description));
+  picker.title = description;
 }
 
 const postAlertRefreshes = new Map();
@@ -232,10 +241,7 @@ function refreshPostAlertFromFirestore(state, firmId) {
 
       if (state.ui.selectedFirmId !== firmId) return;
       if (state.ui.activeTab === 'posts') return;
-      applyPostAlertState(
-        document.querySelector('[data-action="switch-firm-tab"][data-tab="posts"]'),
-        currentFirm,
-      );
+      updateSectionAlerts(currentFirm);
     })
     .catch((error) => {
       console.warn('Nie udało się odświeżyć statusu postów w nagłówku:', error);
@@ -433,12 +439,13 @@ export function initSyncIndicator() {
 }
 
 // --- Breadcrumb ---
-export function updateTopbar(state, activeTab) {
+export function updateTopbar(state, activeTab, { beforeSectionChange } = {}) {
   const container = document.getElementById('topbarContent');
   if (!container) return;
 
   const firm = state.firms.find((item) => item.id === state.ui.selectedFirmId) || null;
   if (!firm || !state.ui.selectedFirmId) {
+    const showClients = activeTab !== 'my-invoices';
     container.innerHTML = `
       <div class="topbar-global-compact">
         <div class="topbar-title">
@@ -446,10 +453,13 @@ export function updateTopbar(state, activeTab) {
           <span>${state.firms.length} ${state.firms.length === 1 ? 'klient' : 'klientów'}</span>
         </div>
         <div class="tab-row">
-          <button class="tab-button is-active" type="button" data-action="switch-global-tab" data-tab="firms">Klienci</button>
-          <button class="tab-button" type="button" data-action="switch-global-tab" data-tab="my-invoices">Moje faktury</button>
+          <a class="tab-button ${showClients ? 'is-active' : ''}" href="${PANEL_HOME_PATH}" ${showClients ? 'aria-current="page"' : ''}>Panel główny</a>
+          <a class="tab-button ${showClients ? '' : 'is-active'}" href="${OWN_INVOICES_PATH}" ${showClients ? '' : 'aria-current="page"'}>Moje faktury</a>
         </div>
         <button class="primary-button compact-button" type="button" data-action="add-firm">${icon('plus')}Dodaj firmę</button>
+        ${showClients ? `<button class="icon-button" type="button" data-action="logout" aria-label="Wyloguj się" title="Wyloguj się">
+          <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17v3H4V4h6v3m-2 5h12m-4-4 4 4-4 4" /></svg>
+        </button>` : ''}
       </div>
     `;
     return;
@@ -470,53 +480,36 @@ export function updateTopbar(state, activeTab) {
   const annualIsUsed = schedule?.frequency === 'annual' && annualSpent > 0 && annualBalance <= 0;
   const { totalUnpaidOwnInvoices, totalOutstandingCompensation } = ledger.totals;
   const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
-  const financeValue = activeTab === 'invoices' || activeTab === 'balance' || activeTab === 'compensation'
-    ? activeTab
-    : '';
-  const overduePostTabs = findOverduePostTabs(firm);
-  const postAlertText = postAlertTitle(overduePostTabs);
-  const hasCompensationAlert = getCompensationReminderStatus(firm).hasAlert;
   const firmOptions = state.firms.map((item) => `
-    <option value="${item.id}" ${item.id === firm.id ? 'selected' : ''}>${escapeHtml(firmDisplayName(item) || item.name || 'Firma bez nazwy')}</option>
+    <option value="${escapeHtml(item.id)}" ${item.id === firm.id ? 'selected' : ''}>${escapeHtml(firmDisplayName(item) || item.name || 'Firma bez nazwy')}</option>
   `).join('');
+  const sections = [
+    ['budget', 'Budżet'],
+    ['posts', 'Posty'],
+    ['invoices', 'Faktury'],
+    ['balance', 'Rozrachunek'],
+    ['compensation', 'Wynagrodzenia'],
+  ];
 
   container.innerHTML = `
     <div class="topbar-compact">
       <div class="topbar-nav">
+        <a class="tab-button panel-home-link" href="${PANEL_HOME_PATH}" data-panel-section="firms">${icon('arrowLeft')}Panel główny</a>
         <label class="firm-picker">
           <span>Klient</span>
           <select data-action="select-firm-dropdown" aria-label="Wybierz klienta">
             ${firmOptions}
           </select>
         </label>
-        <div class="tab-row">
-          <button class="tab-button ${activeTab === 'budget' ? 'is-active' : ''}" type="button" data-action="switch-firm-tab" data-tab="budget">Budżet</button>
-          <button class="tab-button ${activeTab === 'posts' ? 'is-active' : ''} ${overduePostTabs.length ? 'has-alert' : ''}" type="button" data-action="switch-firm-tab" data-tab="posts" title="${overduePostTabs.length ? escapeHtml(postAlertText) : ''}" aria-label="${escapeHtml(postAlertText)}">Posty<span class="tab-alert-count" ${overduePostTabs.length ? '' : 'hidden'}>${overduePostTabs.length}</span></button>
-        </div>
-      </div>
-      <div class="topbar-finance">
-        <div class="tab-row finance-tabs" role="navigation" aria-label="Finanse">
-          <button class="tab-button ${financeValue === 'invoices' ? 'is-active' : ''}" type="button" data-action="finance-nav" data-tab="invoices">Faktury</button>
-          <button class="tab-button ${financeValue === 'balance' ? 'is-active' : ''}" type="button" data-action="finance-nav" data-tab="balance">Rozrachunek</button>
-          <button class="tab-button ${financeValue === 'compensation' ? 'is-active' : ''} ${hasCompensationAlert ? 'has-alert' : ''}" type="button" data-action="finance-nav" data-tab="compensation" ${hasCompensationAlert ? 'title="Zaległe płatności wynagrodzeń"' : ''}>Wynagrodzenia</button>
-        </div>
+        <label class="firm-picker section-picker">
+          <select aria-label="Zakładka klienta" aria-describedby="sectionPickerAlerts">
+            ${sections.map(([section, label]) => `<option value="${section}" ${activeTab === section ? 'selected' : ''}>${label}</option>`).join('')}
+          </select>
+          <span id="sectionPickerAlerts"></span>
+        </label>
       </div>
       <div class="topbar-spacer"></div>
       <div class="topbar-metrics">
-        <div class="saldo-badge receivables-badge">
-          <div class="receivables-badge-row ${settlement.badgeClass === 'is-negative' ? 'is-due' : ''}">
-            <span class="saldo-label">${settlement.shortLabel}</span>
-            <strong class="saldo-value">${formatCurrency(settlement.amount)}</strong>
-          </div>
-          <div class="receivables-badge-row ${totalUnpaidOwnInvoices > 0 ? 'is-due' : ''}">
-            <span class="saldo-label">Nieopłacone faktury</span>
-            <strong class="saldo-value">${formatCurrency(totalUnpaidOwnInvoices)}</strong>
-          </div>
-          <div class="receivables-badge-row ${totalOutstandingCompensation > 0 ? 'is-due' : ''}">
-            <span class="saldo-label">Nieopłacone wynagrodzenie</span>
-            <strong class="saldo-value">${formatCurrency(totalOutstandingCompensation)}</strong>
-          </div>
-        </div>
         <div class="do-wydania-badge budget-badge">
           ${schedule?.frequency === 'annual' ? '' : `
             <div class="budget-badge-row ${periodSpent > 0 && periodBalance <= 0 ? 'is-used' : ''}">
@@ -526,6 +519,20 @@ export function updateTopbar(state, activeTab) {
           <div class="budget-badge-row ${annualIsUsed ? 'is-used' : ''}">
             <span class="do-wydania-label">Budżet rok</span>
             <strong class="do-wydania-value">${formatCurrency(annualBalance / 100)}</strong>
+          </div>
+        </div>
+        <div class="saldo-badge receivables-badge">
+          <div class="receivables-badge-row ${totalUnpaidOwnInvoices > 0 ? 'is-due' : ''}">
+            <span class="saldo-label">Nieopłacone faktury</span>
+            <strong class="saldo-value">${formatCurrency(totalUnpaidOwnInvoices)}</strong>
+          </div>
+          <div class="receivables-badge-row ${totalOutstandingCompensation > 0 ? 'is-due' : ''}">
+            <span class="saldo-label">Nieopłacone wynagrodzenie</span>
+            <strong class="saldo-value">${formatCurrency(totalOutstandingCompensation)}</strong>
+          </div>
+          <div class="receivables-badge-row ${settlement.badgeClass === 'is-negative' ? 'is-due' : ''}">
+            <span class="saldo-label">${settlement.shortLabel}</span>
+            <strong class="saldo-value">${formatCurrency(settlement.amount)}</strong>
           </div>
         </div>
       </div>
@@ -550,6 +557,17 @@ export function updateTopbar(state, activeTab) {
       </div>
     </div>
   `;
+  updateSectionAlerts(firm);
+  const sectionPicker = container.querySelector('.section-picker select');
+  sectionPicker.addEventListener('change', async () => {
+    const section = sectionPicker.value;
+    if (section === activeTab) return;
+    try {
+      await beforeSectionChange?.();
+    } finally {
+      navigateTo(section, firm.id);
+    }
+  });
   if (activeTab !== 'posts') refreshPostAlertFromFirestore(state, firm.id);
 }
 
@@ -582,17 +600,17 @@ export function renderFirmList(state) {
             const unpaidCount = countUnpaidInvoices(firm);
             const latestMonth = ledger.rows[0]?.label || 'Brak miesięcy';
             return `
-            <div class="firm-card tile-card" data-action="select-firm" data-id="${firm.id}" tabindex="0" role="button">
+            <div class="firm-card tile-card">
               <div class="tile-card-top">
                 <div class="firm-title-group">
-                  <span class="firm-title">${escapeHtml(firmDisplayName(firm))}</span>
+                  <a class="firm-title firm-card-link" href="${escapeHtml(clientPath(firm.id))}">${escapeHtml(firmDisplayName(firm))}</a>
                   ${firm.notes ? `<span class="firm-notes">${escapeHtml(firm.notes)}</span>` : ''}
                 </div>
                 <span class="firm-card-actions">
-                  <button class="icon-button" type="button" data-action="edit-firm-from-list" data-id="${firm.id}" aria-label="Edytuj">
+                  <button class="icon-button" type="button" data-action="edit-firm-from-list" data-id="${escapeHtml(firm.id)}" aria-label="Edytuj">
                     ${icon('edit')}
                   </button>
-                  <button class="icon-button tone-danger" type="button" data-action="delete-firm-from-list" data-id="${firm.id}" aria-label="Usuń">
+                  <button class="icon-button tone-danger" type="button" data-action="delete-firm-from-list" data-id="${escapeHtml(firm.id)}" aria-label="Usuń">
                     ${icon('trash')}
                   </button>
                 </span>
@@ -647,24 +665,37 @@ export function getCategorySummary(expenses) {
     .sort((a, b) => b.amount - a.amount);
 }
 
-// --- Navigate to subpage preserving firm context ---
-export function navigateTo(page, state) {
-  if (state.ui.selectedFirmId) {
-    sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId);
-    sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
-    sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'budget');
-  }
-  window.location.href = page;
+export function navigateTo(section, firmId) {
+  window.location.assign(clientPath(firmId, section));
 }
 
-// --- Restore firm context from sessionStorage ---
+export function rememberContext(state) {
+  sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId || '');
+  sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
+}
+
 export function restoreContext(state) {
-  const firmId = sessionStorage.getItem('ijanicki_firma_activeFirm');
-  const month = sessionStorage.getItem('ijanicki_firma_activeMonth');
-  const tab = sessionStorage.getItem('ijanicki_firma_activeTab');
-  if (firmId && state.firms.some(f => f.id === firmId)) {
-    state.ui.selectedFirmId = firmId;
-    state.ui.selectedMonth = month || null;
-    state.ui.activeTab = tab === 'overview' ? 'budget' : tab || 'budget';
+  const { firmId, section } = readPanelRoute(new URL(window.location.href));
+  const sameFirm = firmId && firmId === sessionStorage.getItem('ijanicki_firma_activeFirm');
+  if (!sameFirm) {
+    state.ui.activeMonthTab = 'overview';
+    state.ui.activePostTabId = null;
+    state.ui.postSearch = '';
   }
+  state.ui.selectedFirmId = firmId;
+  state.ui.selectedMonth = (sameFirm && sessionStorage.getItem('ijanicki_firma_activeMonth')) || '__all__';
+  state.ui.activeTab = section;
+}
+
+export function setPanelTitle(activeTab, firm) {
+  const labels = {
+    firms: 'Panel główny',
+    'my-invoices': 'Moje faktury',
+    budget: 'Budżet',
+    posts: 'Posty',
+    invoices: 'Faktury',
+    balance: 'Rozrachunek',
+    compensation: 'Wynagrodzenia',
+  };
+  document.title = [labels[activeTab], firm && firmDisplayName(firm), 'Firma'].filter(Boolean).join(' — ');
 }

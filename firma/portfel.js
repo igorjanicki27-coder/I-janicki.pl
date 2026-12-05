@@ -10,13 +10,12 @@ import {
 } from './logic.js?v=25';
 import {
   getAttachment,
-  syncFromCloud,
 } from './storage.js?v=38';
 import {
   icon,
   escapeHtml,
   firmDisplayName,
-  initializeState,
+  loadPanelState,
   persistState,
   getSelectedFirm,
   ensureSelectedMonth,
@@ -28,34 +27,23 @@ import {
   updateTopbar,
   renderFabMenu,
   navigateTo,
-  restoreContext,
-  initSyncIndicator,
+  rememberContext,
+  setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=49';
+} from './core.js?v=52';
 
-let state = initializeState();
-restoreContext(state);
-state.ui.activeTab = 'balance';
+import { PANEL_HOME_PATH } from './routes.mjs?v=2';
+
+let state = await loadPanelState();
 
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
 setModalRoot(modalRoot);
 
-// Back button — clear firm context and return to firm list
-document.querySelector('.back-to-company')?.addEventListener('click', () => {
-  sessionStorage.removeItem('ijanicki_firma_activeFirm');
-  sessionStorage.removeItem('ijanicki_firma_activeMonth');
-  state.ui.selectedFirmId = null;
-  state.ui.activeGlobalTab = 'firms';
-  persistState(state);
-  window.location.href = 'budzet.html';
-});
-
 function persist() {
   state = persistState(state);
   firm = getSelectedFirm(state);
-  sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId || '');
-  sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
+  rememberContext(state);
 }
 
 let firm = getSelectedFirm(state);
@@ -259,26 +247,7 @@ function handleClick(event) {
   var action = target.dataset.action;
 
   if (action === 'close-modal') return closeModal();
-  if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'budget';
-    persist();
-    return navigateTo('budzet.html', state);
-  }
-  if (action === 'finance-nav') {
-    var value = target.dataset.tab || '';
-    if (value === 'invoices') return navigateTo('faktury.html', state);
-    if (value === 'balance') return;
-    if (value === 'compensation') {
-      state.ui.activeTab = 'compensation';
-      persist();
-      return navigateTo('budzet.html', state);
-    }
-    return;
-  }
-  if (action === 'nav-portfel') return;
-  if (action === 'nav-faktury') return navigateTo('faktury.html', state);
-
-  if (action === 'issue-invoice') return navigateTo('faktury.html', state);
+  if (action === 'issue-invoice') return navigateTo('invoices', firm.id);
   if (action === 'add-wallet-income') {
     openWalletIncomeModal(null);
     return;
@@ -316,14 +285,12 @@ function handleClick(event) {
 
 function render() {
   firm = getSelectedFirm(state);
-  if (!firm) {
-    state.ui.selectedFirmId = null;
-    window.location.href = 'budzet.html';
-    return;
-  }
+  if (!firm) return window.location.replace(PANEL_HOME_PATH);
   try {
     root.innerHTML = renderFirmDetail();
     updateTopbar(state, 'balance');
+    setPanelTitle('balance', firm);
+    rememberContext(state);
   } catch (e) {
     root.innerHTML = '<div style="padding:40px;color:#f44;font-family:monospace;">'
       + '<h2>Blad renderowania</h2>'
@@ -337,10 +304,7 @@ document.body.addEventListener('change', function(event) {
   var firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
   if (firmTarget) {
     if (!state.firms.some(function(item) { return item.id === firmTarget.value; })) return;
-    state.ui.selectedFirmId = firmTarget.value;
-    state.ui.selectedMonth = '__all__';
-    persist();
-    return render();
+    return navigateTo('balance', firmTarget.value);
   }
 
   var target = event.target.closest('[data-action="select-month-dropdown"]');
@@ -352,15 +316,4 @@ document.body.addEventListener('change', function(event) {
   render();
 });
 
-if (sessionStorage.getItem('ijanicki_firma_loggedIn') !== 'true') {
-  window.location.href = 'index.html';
-} else if (!firm) {
-  window.location.href = 'budzet.html';
-} else {
-  initSyncIndicator();
-  syncFromCloud().then(() => {
-    state = initializeState();
-    restoreContext(state);
-    render();
-  });
-}
+render();

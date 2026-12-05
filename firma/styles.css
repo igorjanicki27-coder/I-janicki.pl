@@ -541,39 +541,6 @@ svg {
   border-color: rgba(45, 127, 249, 0.34);
 }
 
-.tab-button.has-alert {
-  color: #b4233c;
-  background: rgba(244, 111, 129, 0.14);
-  border-color: rgba(244, 111, 129, 0.48);
-  box-shadow: 0 0 0 1px rgba(244, 111, 129, 0.14), 0 8px 18px rgba(244, 111, 129, 0.12);
-}
-
-.tab-button.has-alert.is-active {
-  color: #8f1830;
-  background: rgba(244, 111, 129, 0.22);
-  border-color: rgba(45, 127, 249, 0.72);
-  box-shadow: 0 0 0 2px rgba(45, 127, 249, 0.28), 0 8px 18px rgba(244, 111, 129, 0.12);
-}
-
-.tab-alert-count {
-  display: inline-grid;
-  place-items: center;
-  min-width: 18px;
-  height: 18px;
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: #b4233c;
-  color: #fff;
-  font-size: 11px;
-  font-weight: 800;
-  line-height: 1;
-}
-
-.tab-alert-count[hidden] {
-  display: none;
-}
-
 .app-shell {
   display: grid;
   gap: 24px;
@@ -811,6 +778,7 @@ svg {
 }
 
 .firm-card.tile-card {
+  position: relative;
   display: grid;
   gap: 14px;
   padding: 18px;
@@ -842,13 +810,25 @@ svg {
   font-size: 1rem;
 }
 
+.firm-card-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+}
+
+.firm-card-link:focus-visible::after {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+
 .firm-card.tile-card .firm-notes {
   font-size: 0.8rem;
   color: var(--text-dim);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow
+  text-overflow: ellipsis;
 }
 
 .firm-card.tile-card .firm-contact-line {
@@ -908,6 +888,7 @@ svg {
 }
 
 .firm-card-actions {
+  position: relative;
   display: flex;
   gap: 8px;
   flex-shrink: 0;
@@ -4248,22 +4229,6 @@ body {
   min-width: 4px;
 }
 
-.topbar-finance {
-  display: flex;
-  align-items: center;
-  flex: 0 0 auto;
-  padding-left: 8px;
-  margin-left: 2px;
-  border-left: 1px solid var(--border);
-}
-
-.topbar-finance .finance-tabs {
-  width: auto;
-  max-width: none;
-  flex-wrap: nowrap;
-  overflow: visible;
-}
-
 .firm-picker {
   position: relative;
   display: inline-flex;
@@ -4316,6 +4281,16 @@ body {
   pointer-events: none;
 }
 
+.section-picker.has-alert {
+  border-color: rgba(244, 111, 129, 0.65);
+  color: #b4233c;
+  background: #fff5f6;
+}
+
+.section-picker.has-alert::after {
+  border-color: currentColor;
+}
+
 .topbar-metrics,
 .topbar-controls {
   display: flex;
@@ -4324,20 +4299,24 @@ body {
   flex: 0 0 auto;
 }
 
-.topbar-compact .tab-row {
-  width: auto;
-  max-width: none;
-  overflow-x: visible;
-  flex-wrap: nowrap;
-  border-radius: 8px;
-}
-
 .topbar-compact .tab-button {
   min-height: 30px;
   padding: 5px 10px;
   border-radius: 7px;
   font-size: 0.88rem;
   line-height: 1;
+}
+
+.topbar a.tab-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.topbar .panel-home-link {
+  gap: 5px;
+  white-space: nowrap;
 }
 
 .topbar-compact .compact-button {
@@ -4391,18 +4370,6 @@ body {
 }
 
 @media (max-width: 1180px) {
-  .topbar-compact {
-    flex-wrap: nowrap;
-  }
-
-  .topbar-nav {
-    flex: 0 0 auto;
-  }
-
-  .topbar-compact .tab-row {
-    max-width: none;
-  }
-
   .topbar-spacer {
     display: none;
   }
@@ -4413,6 +4380,15 @@ body {
     padding: 6px 10px !important;
   }
 
+  .topbar-compact {
+    flex-wrap: wrap;
+  }
+
+  .topbar-nav {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+
   .topbar-metrics {
     max-width: 100%;
     overflow-x: auto;
@@ -4421,6 +4397,23 @@ body {
   .topbar-controls {
     flex: 1 1 auto;
     justify-content: space-between;
+  }
+}
+
+@media (max-width: 540px) {
+  .topbar-nav .panel-home-link {
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .topbar-nav .firm-picker {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .topbar-nav .firm-picker select {
+    width: 100%;
+    min-width: 0;
   }
 }
 
@@ -4715,6 +4708,11 @@ body {
 
 .receivables-badge-row.is-due .saldo-value {
   color: var(--rose);
+}
+
+.receivables-badge-row:last-child {
+  border-top: 1px solid var(--border);
+  padding-top: 3px;
 }
 
 .budget-badge-row .do-wydania-value {
