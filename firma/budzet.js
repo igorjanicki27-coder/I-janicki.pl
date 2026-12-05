@@ -1,3 +1,6 @@
+import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit } from './receivables.mjs';
+import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=62';
 import {
   formatCurrency,
   formatDate,
@@ -6,53 +9,42 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=25';
+} from './logic.js?v=26';
 import {
   flushSync,
-} from './storage.js?v=38';
-import {
-  deletePost as deletePostDoc,
-  deletePostTab as deletePostTabDoc,
-  loadFirmPostCollections,
-  savePost as savePostDoc,
-  savePostTab as savePostTabDoc,
-  savePostCollections,
-} from './post-storage.js?v=13';
+  loadState,
+} from './storage.js?v=40';
 import {
   icon,
   escapeHtml,
   firmDisplayName,
   statCard,
-  getSettlementMeta,
   loadPanelState,
   persistState,
   getSelectedFirm,
-  ensureSelectedMonth,
   setModalRoot,
   closeModal,
   openModal,
   labeledInput,
-  textareaField,
   modalActions,
   updateTopbar,
-  updateSectionAlerts,
   renderFirmList,
   navigateTo,
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=52';
+} from './core.js?v=55';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
-  changeCompensationSchedule,
   compensationAmountCents,
   compensationFrequencyLabel,
-  earliestCompensationChangeDate,
+  compensationPeriodRange,
+  compensationWeekKey,
   getCompensationPayments,
   matchLegacyCompensationEntries,
   normalizeCompensationReminder,
   warsawDateKey,
-} from './compensation-reminders.mjs?v=3';
+} from './compensation-reminders.mjs?v=4';
 import {
   BUDGET_FREQUENCY_OPTIONS,
   MAX_BUDGET_AMOUNT_CENTS,
@@ -60,10 +52,7 @@ import {
   getBudgetPlan,
   getBudgetSpent,
 } from './budget-schedule.mjs?v=1';
-import { isIrregularPostFrequency, normalizePostFrequency } from './post-frequency.mjs?v=1';
-import { isOpenIrregularPost, isPostDate, overduePostTabs, postSlots, postTodayKey } from './post-schedule.mjs?v=3';
-import { markPostTabDeleted } from './post-state.mjs?v=1';
-import { LOGIN_PATH, PANEL_HOME_PATH } from './routes.mjs?v=2';
+import { LOGIN_PATH, PANEL_HOME_PATH } from './routes.mjs?v=4';
 import { logout } from './auth.js?v=20';
 
 // --- State ---
@@ -72,12 +61,8 @@ let state = await loadPanelState();
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
 setModalRoot(modalRoot);
-let postYear = null;
 let budgetYear = null;
-let compensationUpcomingCount = 3;
-const postCollectionStatus = new Map();
-const postTitleSaves = new Map();
-const requestedPostTitles = new WeakMap();
+
 
 function persist() {
   state = persistState(state);
@@ -89,219 +74,8 @@ function persistAndFlush() {
   return flushSync();
 }
 
-function isPostPermissionError(error) {
-  return String(error?.code || '').includes('permission-denied')
-    || String(error?.message || '').toLowerCase().includes('permission')
-    || String(error?.message || '').includes('Missing or insufficient permissions');
-}
-
-async function tryPostCloudWrite(firm, operation, label) {
-  if (!firm?.id || firm.postStorageFallback) return false;
-  try {
-    await operation();
-    return true;
-  } catch (error) {
-    if (!isPostPermissionError(error)) throw error;
-    console.warn(`${label || 'Zapis postów'}: brak uprawnień do Firestore, zapisuję lokalnie.`, error);
-    firm.postStorageFallback = true;
-    postCollectionStatus.set(firm.id, 'error');
-    return false;
-  }
-}
-
-// --- Modal helpers ---
-function findBalanceEntry(id) {
-  return getSelectedFirm(state)?.balanceEntries.find((item) => item.id === id) || null;
-}
-
 function findCompensationEntry(id) {
   return getSelectedFirm(state)?.compensationEntries?.find((item) => item.id === id) || null;
-}
-
-function ensureFirmPostCollectionsLoaded(firm) {
-  if (!firm?.id) return false;
-  const status = postCollectionStatus.get(firm.id);
-  if (status === 'loaded') return true;
-  if (status === 'loading') return false;
-  if (status === 'error') return true;
-
-  postCollectionStatus.set(firm.id, 'loading');
-  loadFirmPostCollections(firm)
-    .then(({ tabs, posts, deletedPostTabs, fallback }) => {
-      firm.postTabs = tabs;
-      firm.posts = posts;
-      firm.deletedPostTabs = deletedPostTabs;
-      firm.postReminderKeys = [];
-      postCollectionStatus.set(firm.id, 'loaded');
-      if (fallback) {
-        firm.postStorageFallback = true;
-      } else {
-        delete firm.postStorageFallback;
-      }
-      persistAndFlush();
-      render();
-    })
-    .catch((error) => {
-      console.error('Nie udało się wczytać postów z Firestore:', error);
-      firm.postTabs = Array.isArray(firm.postTabs) ? firm.postTabs : [
-        { id: 'google-posts', name: 'Wpisy Google', frequency: 'monthly', startDate: todayKey(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
-        { id: 'google-articles', name: 'Artykuly w Google', frequency: 'monthly', startDate: todayKey(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
-        { id: 'social-media', name: 'Media spolecznosciowe', frequency: 'weekly', startDate: todayKey(), createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() },
-      ];
-      firm.posts = firm.posts || [];
-      firm.postStorageFallback = true;
-      postCollectionStatus.set(firm.id, 'error');
-      render();
-    });
-  return false;
-}
-
-const POST_FREQUENCY_OPTIONS = [
-  { value: 'weekly', label: 'Raz w tygodniu' },
-  { value: 'biweekly', label: 'Raz na 2 tygodnie' },
-  { value: 'monthly', label: 'Raz w miesiącu' },
-  { value: 'irregular', label: 'Nieregularnie' },
-];
-
-const POST_STATUS_OPTIONS = [
-  { value: 'scheduled', label: 'Zaplanowane' },
-  { value: 'published', label: 'Opublikowane' },
-];
-
-const XLSX_CDN_URL = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js';
-
-function todayKey() {
-  return new Date().toISOString().slice(0, 10);
-}
-
-function postFrequencyLabel(value) {
-  const frequency = normalizePostFrequency(value);
-  return POST_FREQUENCY_OPTIONS.find((item) => item.value === frequency)?.label || 'Raz w miesiącu';
-}
-
-function isIrregularPostTab(tab) {
-  return isIrregularPostFrequency(tab?.frequency);
-}
-
-function ensurePostTabSelection(firm) {
-  const tabs = firm.postTabs || [];
-  if (!tabs.length) {
-    state.ui.activePostTabId = null;
-    return null;
-  }
-  if (!state.ui.activePostTabId || !tabs.some((tab) => tab.id === state.ui.activePostTabId)) {
-    state.ui.activePostTabId = tabs[0].id;
-  }
-  return state.ui.activePostTabId;
-}
-
-function postsForTab(firm, tabId) {
-  return (firm.posts || [])
-    .filter((post) => post.tabId === tabId)
-    .sort((a, b) => {
-      const statusWeight = (post) => post.status === 'scheduled' ? 0 : 1;
-      const statusDiff = statusWeight(a) - statusWeight(b);
-      if (statusDiff !== 0) return statusDiff;
-      return String(b.publishDate || '').localeCompare(String(a.publishDate || ''));
-    });
-}
-
-function splitKeywords(value) {
-  return stripEmoji(String(value || ''))
-    .split(',')
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function postKeywordText(post) {
-  return Array.isArray(post.keywords) ? post.keywords.join(', ') : String(post.keywords || '');
-}
-
-function uniqueTokens(tokens) {
-  return Array.from(new Set(tokens)).sort();
-}
-
-function normalizeKeywordTokens(value) {
-  return uniqueTokens(normalizeTopicText(stripEmoji(value)));
-}
-
-function postKeywordTokens(post) {
-  return normalizeKeywordTokens(postKeywordText(post));
-}
-
-function keywordMatchScore(leftTokens, rightTokens) {
-  if (!leftTokens.length || !rightTokens.length) return { common: 0, score: 0, exact: false };
-  const rightSet = new Set(rightTokens);
-  const common = leftTokens.filter((token) => rightSet.has(token)).length;
-  return {
-    common,
-    score: common / Math.max(1, Math.min(leftTokens.length, rightTokens.length)),
-    exact: leftTokens.length === rightTokens.length && common === leftTokens.length,
-  };
-}
-
-function stripEmoji(value) {
-  return String(value || '')
-    .replace(/[\u{1F1E6}-\u{1F1FF}]/gu, '')
-    .replace(/[\u{1F300}-\u{1FAFF}]/gu, '')
-    .replace(/[\u{2600}-\u{27BF}]/gu, '')
-    .replace(/[\uFE0E\uFE0F\u200D]/g, '')
-    .replace(/[ \t]{2,}/g, ' ')
-    .trim();
-}
-
-function normalizePostLink(value) {
-  const raw = String(value || '').trim();
-  if (!raw) return '';
-  return /^https?:\/\//i.test(raw) ? raw : `https://${raw}`;
-}
-
-function safePostLink(value) {
-  const normalized = normalizePostLink(value);
-  if (!normalized) return '';
-  try {
-    const url = new URL(normalized);
-    return ['http:', 'https:'].includes(url.protocol) ? url.href : '';
-  } catch {
-    return '';
-  }
-}
-
-function postLinkLabel(value) {
-  try {
-    const url = new URL(normalizePostLink(value));
-    const path = url.pathname && url.pathname !== '/' ? url.pathname : '';
-    return `${url.hostname.replace(/^www\./, '')}${path}`;
-  } catch {
-    return String(value || '').trim();
-  }
-}
-
-async function copyTextToClipboard(text) {
-  const value = String(text || '');
-  if (navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(value);
-    return;
-  }
-  const textarea = document.createElement('textarea');
-  textarea.value = value;
-  textarea.setAttribute('readonly', '');
-  textarea.style.position = 'fixed';
-  textarea.style.left = '-9999px';
-  document.body.appendChild(textarea);
-  textarea.select();
-  document.execCommand('copy');
-  textarea.remove();
-}
-
-function normalizeTopicText(value) {
-  return String(value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9\s-]/g, ' ')
-    .split(/\s+/)
-    .filter((word) => word.length > 2);
 }
 
 // --- Rendering ---
@@ -312,7 +86,7 @@ function historyAreaLabel(area) {
     invoice: 'Faktura',
     wallet: 'Wpłata',
     firm: 'Klient',
-    post: 'Posty',
+    post: 'Publikacje',
     system: 'System',
   };
   return labels[area] || area || 'Zmiana';
@@ -320,14 +94,12 @@ function historyAreaLabel(area) {
 
 function renderHistoryPanel(firm) {
   const entries = [...(firm.history || [])]
-    .sort((a, b) => (b.at || '').localeCompare(a.at || ''))
-    .slice(0, 12);
+    .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
   return `
     <section class="section-band overview-panel history-panel">
       <div class="panel-head space-between">
         <div>
-          <p class="eyebrow">Historia zmian</p>
-          <h3>Ostatnie operacje</h3>
+          <h1>Operacje</h1>
         </div>
       </div>
       ${entries.length === 0 ? `
@@ -371,7 +143,7 @@ function renderAdBudgetEntriesPanel(firm, year) {
                 <th>Data</th>
                 <th>Opis</th>
                 <th>Kwota</th>
-                <th>Rozrachunek</th>
+                <th>Przeznaczenie</th>
               </tr>
             </thead>
             <tbody>
@@ -380,7 +152,7 @@ function renderAdBudgetEntriesPanel(firm, year) {
                   <td data-label="Data">${formatDate(entry.date)}</td>
                   <td data-label="Opis">${escapeHtml(entry.description || '-')}</td>
                   <td data-label="Kwota" class="tone-mint">${formatCurrency(entry.amount)}</td>
-                  <td data-label="Rozrachunek">${entry.billClient ? 'Doliczany klientowi' : 'Tylko pula reklamowa'}</td>
+                  <td data-label="Przeznaczenie">${entry.billClient ? 'Budżet reklamowy (dawniej doliczany klientowi)' : 'Tylko pula reklamowa'}</td>
                 </tr>
               `).join('')}
             </tbody>
@@ -390,41 +162,17 @@ function renderAdBudgetEntriesPanel(firm, year) {
   `;
 }
 
-function renderCompensationPaymentRow(payment, today) {
-  const { dueDate, amountCents, paid, overdue } = payment;
+function renderCompensationPaymentRow(payment) {
+  const { dueDate, amountCents } = payment;
   const formattedDate = formatDate(dueDate);
-  let status = 'Nadchodząca';
-  if (paid) status = 'Opłacona';
-  else if (amountCents === 0) status = 'Bez płatności';
-  else if (overdue) status = 'Po terminie';
-  else if (dueDate === today) status = 'Termin dzisiaj';
-
-  return `
-    <tr>
+  return `<tr>
       <td data-label="Termin"><time datetime="${dueDate}">${formattedDate}</time></td>
       <td data-label="Kwota"><strong>${formatCurrency(amountCents / 100)}</strong></td>
-      <td data-label="Status"><span class="status-pill ${paid ? 'is-positive' : overdue ? 'is-overdue' : 'is-muted'}">${status}</span></td>
-      <td data-label="Płatność">
-        <label class="compensation-paid-control">
-          <input type="checkbox" data-compensation-paid="${dueDate}" aria-label="Płatność z ${formattedDate} opłacona" ${paid ? 'checked' : ''} />
-          <span>Opłacona</span>
-        </label>
-      </td>
       <td data-label="Akcje" class="table-actions">
         <button class="mini-button" type="button" data-action="edit-compensation-payment" data-date="${dueDate}" aria-label="Edytuj kwotę płatności z ${formattedDate}">${icon('edit')}</button>
       </td>
     </tr>
   `;
-}
-
-function isCompensationPeriodSelected(period, selectedMonth, today) {
-  if (!selectedMonth || selectedMonth === '__all__') return true;
-  if (selectedMonth === '__year__') return period.slice(0, 4) === today.slice(0, 4);
-  if (selectedMonth === '__quarter__') {
-    return period.slice(0, 4) === today.slice(0, 4)
-      && Math.ceil(Number(period.slice(5, 7)) / 3) === Math.ceil(Number(today.slice(5, 7)) / 3);
-  }
-  return period === selectedMonth;
 }
 
 function renderLegacyCompensationEntries(firm, matchesPeriod) {
@@ -460,94 +208,6 @@ function renderLegacyCompensationEntries(firm, matchesPeriod) {
         </table>
       </div>
     </details>
-  `;
-}
-
-function renderCompensationPage(firm, ledger, selectedMonth) {
-  const today = warsawDateKey();
-  const terms = firm.compensationSchedule.at(-1);
-  const payments = getCompensationPayments(firm, today, compensationUpcomingCount + 1);
-  const overdue = payments.filter((payment) => payment.overdue);
-  const overdueTotalCents = overdue.reduce((sum, payment) => sum + payment.amountCents, 0);
-  const upcoming = payments.filter((payment) => payment.dueDate >= today);
-  const pastWithoutArrears = payments.filter((payment) => payment.dueDate < today && !payment.overdue).reverse();
-  const matchesPeriod = (period) => isCompensationPeriodSelected(period, selectedMonth, today);
-  const visiblePayments = [...overdue, ...upcoming.slice(0, compensationUpcomingCount), ...pastWithoutArrears]
-    .filter(({ period }) => matchesPeriod(period));
-  const nextUnpaid = upcoming.find((payment) => !payment.paid && payment.amountCents > 0);
-
-  return `
-    <div class="firm-detail-page">
-      <section class="main-area">
-        ${renderFirmContextHeader(firm, ledger, selectedMonth)}
-        <section class="section-band overview-panel">
-          <div class="panel-head space-between">
-            <div>
-              <h3>Harmonogram wynagrodzeń</h3>
-              ${terms ? `<p class="table-note">${compensationFrequencyLabel(terms.frequency)} · ${formatCurrency(terms.amountCents / 100)} za okres od ${formatDate(terms.startDate)}</p>` : ''}
-            </div>
-            <button class="primary-button" type="button" data-action="edit-compensation-schedule">${icon(terms ? 'edit' : 'plus')}${terms ? 'Zmień harmonogram' : 'Ustaw harmonogram'}</button>
-          </div>
-          ${terms ? `
-            <div class="compensation-summary">
-              ${statCard('Zaległe wynagrodzenia', formatCurrency(overdueTotalCents / 100), overdue.length ? 'rose' : 'default', `Liczba zaległych okresów: ${overdue.length}`)}
-              ${statCard('Najbliższa płatność', nextUnpaid ? formatCurrency(nextUnpaid.amountCents / 100) : '—', 'default', nextUnpaid ? formatDate(nextUnpaid.dueDate) : 'Sprawdź kolejne terminy w harmonogramie')}
-            </div>
-          ` : '<div class="empty-block"><p>Ustaw częstotliwość, kwotę i pierwszy termin, aby wygenerować listę płatności.</p></div>'}
-        </section>
-        ${visiblePayments.length ? `
-          <section class="section-band overview-panel">
-            <div class="panel-head space-between">
-              <h3>Płatności</h3>
-              ${upcoming.length > compensationUpcomingCount && matchesPeriod(upcoming.at(-1).period)
-                ? '<button class="ghost-button" type="button" data-action="show-more-compensation">Pokaż kolejne terminy</button>' : ''}
-            </div>
-            <div class="table-wrap responsive-table-wrap">
-              <table class="data-table responsive-table compensation-table">
-                <thead>
-                  <tr><th>Termin płatności</th><th>Kwota</th><th>Status</th><th>Płatność</th><th aria-label="Akcje"></th></tr>
-                </thead>
-                <tbody>${visiblePayments.map((payment) => renderCompensationPaymentRow(payment, today)).join('')}</tbody>
-              </table>
-            </div>
-          </section>
-        ` : terms ? '<section class="section-band overview-panel"><div class="empty-block"><p>Brak płatności w wybranym okresie.</p></div></section>' : ''}
-        ${renderLegacyCompensationEntries(firm, matchesPeriod)}
-        ${renderHistoryPanel(firm)}
-      </section>
-    </div>
-  `;
-}
-
-function renderFirmContextHeader(firm, ledger, selectedMonth) {
-  const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
-  const unpaidCount = (firm.invoices || []).filter((invoice) => invoice.status !== 'cancelled' && !invoice.paidBy).length;
-  const selectedLabel = selectedMonth === '__all__'
-    ? 'Razem'
-    : selectedMonth === '__year__'
-      ? 'Ten rok'
-      : selectedMonth === '__quarter__'
-        ? 'Ten kwartał'
-        : monthLabel(selectedMonth);
-
-  return `
-    <section class="firm-context-header">
-      <div class="firm-context-main">
-        <div>
-          <h2>${escapeHtml(firmDisplayName(firm))}</h2>
-        </div>
-      </div>
-      <div class="firm-context-stats">
-        <span><strong>${ledger.rows.length}</strong> okresów</span>
-        <span>${unpaidCount > 0 ? `<strong>${unpaidCount}</strong> faktur do opłacenia` : 'Brak zaległych faktur'}</span>
-        <span><strong>${formatCurrency(settlement.amount)}</strong> ${settlement.shortLabel.toLowerCase()}</span>
-        <span>${escapeHtml(selectedLabel)}</span>
-      </div>
-      <div class="firm-context-actions">
-        <button class="ghost-button compact-button" type="button" data-action="edit-firm">${icon('edit')}Edytuj</button>
-        <button class="ghost-button compact-button" type="button" data-action="issue-invoice">${icon('file')}Faktura</button>
-      </div>
-    </section>
   `;
 }
 
@@ -611,7 +271,7 @@ function renderBudgetPage(firm) {
             </div>
             <div class="table-wrap responsive-table-wrap">
               <table class="data-table responsive-table budget-table">
-                <thead><tr><th>Okres</th><th>Budżet</th><th>Wykorzystano</th><th>Pozostało</th>${schedule ? '<th aria-label="Akcje"></th>' : ''}</tr></thead>
+                <thead><tr><th>Okres</th><th>Budżet</th><th>Wykorzystano</th><th>Pozostało</th><th aria-label="Akcje"></th></tr></thead>
                 <tbody>
                   ${periods.map((period) => {
                     const spent = getBudgetSpent(expenses, period);
@@ -627,9 +287,9 @@ function renderBudgetPage(firm) {
                       <td data-label="Budżet">${formatCurrency(period.amountCents / 100)}</td>
                       <td data-label="Wykorzystano">${formatCurrency(spent / 100)}</td>
                       <td data-label="Pozostało">${formatCurrency(remaining / 100)}</td>
-                      ${schedule ? `<td data-label="Akcje" class="table-actions">
+                      <td data-label="Akcje" class="table-actions">
                         <button class="mini-button" type="button" data-action="edit-budget-period" data-start="${period.startDate}" aria-label="Zmień kwotę za okres ${label}">${icon('edit')}</button>
-                      </td>` : ''}
+                      </td>
                     </tr>`;
                   }).join('')}
                 </tbody>
@@ -638,1132 +298,121 @@ function renderBudgetPage(firm) {
           ` : '<div class="empty-block"><p>Ustaw częstotliwość i kwotę, aby wygenerować harmonogram na wybrany rok.</p></div>'}
         </section>
         ${renderAdBudgetEntriesPanel(firm, year)}
-        ${renderHistoryPanel(firm)}
       </section>
     </div>
   `;
+}
+
+function renderFinanceInvoices(firm, today, account) {
+  const { pending, months } = financeInvoiceGroups(firm.invoices, today);
+  const table = (items) => renderInvoiceTable(items, '', true, false, account);
+  return `<section class="section-band finance-invoices"><h2>Faktury</h2>
+    ${pending.length ? `<h3>Do określenia płatności · ${pending.length}</h3>${table(pending)}` : ''}
+    ${months.map(([month, group]) => `<details ${group.visible.length ? 'open' : ''}>
+      <summary>${escapeHtml(monthLabel(month))} · ${group.visible.length + group.hidden.length}</summary>
+      ${group.visible.length ? table(group.visible) : ''}
+      ${group.hidden.length && group.visible.length ? `<details><summary>Pozostałe faktury (${group.hidden.length})</summary>${table(group.hidden)}</details>`
+        : group.hidden.length ? table(group.hidden) : ''}
+    </details>`).join('')}
+    ${firm.invoices.length ? '' : '<p>Brak faktur.</p>'}
+  </section>`;
+}
+
+function paymentTable(payments) {
+  return `<div class="table-wrap responsive-table-wrap"><table class="data-table responsive-table">
+    <thead><tr><th>Termin</th><th>Kwota</th><th>Edytuj</th></tr></thead>
+    <tbody>${payments.map(renderCompensationPaymentRow).join('')}</tbody></table></div>`;
+}
+
+function renderFinanceCompensation(firm, today) {
+  const lastYear = Math.max(Number(today.slice(0, 4)), ...firm.compensationSchedule.map((phase) =>
+    Number((phase.endDate || phase.startDate).slice(0, 4))));
+  const payments = getCompensationPayments(firm, `${lastYear}-12-31`);
+  const years = [...new Set(payments.map((payment) => payment.dueDate.slice(0, 4)))].reverse();
+  return `<section class="section-band"><h2>Wynagrodzenia</h2>
+    <details><summary>Lista wynagrodzeń</summary>
+      ${years.map((year) => `<details><summary>${year}</summary>
+        <button class="ghost-button" data-action="compensation-year-amount" data-year="${year}">Zmień stawkę za wszystkie okresy w ${year}</button>
+        ${paymentTable(payments.filter((payment) => payment.dueDate.startsWith(year)))}
+      </details>`).join('')}
+      ${renderLegacyCompensationEntries(firm, () => true)}
+    </details></section>`;
+}
+
+function creditSourceLabel(source) {
+  const time = source.createdAt && new Date(source.createdAt);
+  const hour = time && Number.isFinite(time.getTime())
+    ? time.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Warsaw' }) : '';
+  return `Wpłata ${formatCurrency(source.depositCents / 100)} z ${formatDate(source.date)}${hour ? ', godz. ' + hour : ''}`;
+}
+
+function renderCreditSources(sources, creditUses = null) {
+  if (!sources.length) return '';
+  const uses = new Map((creditUses || []).map((use) => [use.sourceId, use.amountCents]));
+  return `<ul class="credit-sources">${sources.map((source) => {
+    const used = uses.get(source.sourceId) || 0;
+    const previous = source.createdCents - source.remainingCents;
+    const money = (value) => formatCurrency(value / 100);
+    return `<li><strong>${escapeHtml(creditSourceLabel(source))}</strong>
+      <span>Nadpłata z wpłaty: ${money(source.createdCents)}${previous ? ' · Wcześniej wykorzystano: ' + money(previous) : ''}</span>
+      ${creditUses ? `<span>Do wykorzystania teraz: ${money(used)} · Pozostanie: ${money(source.remainingCents - used)}</span>`
+        : `<span>Dostępne: ${money(source.remainingCents)}</span>`}</li>`;
+  }).join('')}</ul>`;
 }
 
 function renderFirmDetail() {
   const firm = getSelectedFirm(state);
-  if (!firm) return renderFirmList(state);
-  if (state.ui.activeTab === 'posts') return renderPostsPage(firm);
-  if (state.ui.activeTab === 'compensation') {
-    const { ledger, selectedMonth } = ensureSelectedMonth(firm, state);
-    return renderCompensationPage(firm, ledger, selectedMonth);
-  }
-  return renderBudgetPage(firm);
-}
-
-function renderPostTabButton(tab, isOverdue) {
-  const frequency = postFrequencyLabel(tab.frequency);
-  const meta = isIrregularPostTab(tab) ? frequency : `${frequency} od ${formatDate(tab.startDate)}`;
-  return `
-    <article class="post-tab-card ${state.ui.activePostTabId === tab.id ? 'is-active' : ''} ${isOverdue ? 'is-overdue' : ''}">
-      <button class="post-tab-main" type="button" data-action="select-post-tab" data-id="${escapeHtml(tab.id)}" aria-pressed="${state.ui.activePostTabId === tab.id}">
-        <span class="post-tab-title">${escapeHtml(tab.name)}</span>
-        <span class="post-tab-meta">${escapeHtml(meta)}</span>
-      </button>
-      <button class="icon-button" type="button" data-action="edit-post-tab" data-id="${escapeHtml(tab.id)}" aria-label="Ustawienia podzakładki ${escapeHtml(tab.name)}">${icon('edit')}</button>
-    </article>
-  `;
-}
-
-function renderPostCard(post) {
-  const preview = String(post.content || '').trim();
-  const shortPreview = preview.length > 80 ? `${preview.slice(0, 80)}...` : preview;
-  const postLink = safePostLink(post.link);
-  return `
-    <article class="post-card">
-      <div class="post-card-top">
-        <div>
-          <span class="status-pill ${post.status === 'published' ? 'is-positive' : 'is-muted'}">
-            ${post.status === 'published' ? 'Opublikowane' : 'Zaplanowane'}
-          </span>
-          ${post.status !== 'published' && post.isCreated ? '<span class="status-pill is-created">Utworzone</span>' : ''}
-          <h4>${escapeHtml(post.title || 'Bez tytulu')}</h4>
-        </div>
-        <span class="post-date">${formatDate(post.publishDate)}</span>
-      </div>
-      <p class="post-preview">${escapeHtml(shortPreview || 'Brak tresci.')}</p>
-      ${postLink ? `<a class="post-link-pill" href="${escapeHtml(postLink)}" target="_blank" rel="noopener noreferrer">${icon('link')}<span>${escapeHtml(postLinkLabel(post.link))}</span></a>` : ''}
-      ${post.keywords?.length ? `<div class="keyword-row">${post.keywords.map((keyword) => `<span>${escapeHtml(keyword)}</span>`).join('')}</div>` : ''}
-      <div class="post-card-actions">
-        ${post.status !== 'published' && !post.isCreated ? `<button class="created-post-button" type="button" data-action="mark-post-created" data-id="${post.id}">${icon('check')}UTWORZONE</button>` : ''}
-        ${post.status !== 'published' ? `<button class="publish-post-button" type="button" data-action="publish-post" data-id="${post.id}">${icon('cloud-check')}OPUBLIKUJ</button>` : ''}
-        <button class="ghost-button" type="button" data-action="preview-post" data-id="${post.id}">${icon('eye')}Podgląd</button>
-        <button class="ghost-button" type="button" data-action="edit-post" data-id="${post.id}">${icon('edit')}Edytuj</button>
-        <button class="ghost-button tone-danger" type="button" data-action="delete-post" data-id="${post.id}">${icon('trash')}Usuń</button>
-      </div>
-    </article>
-  `;
-}
-
-function renderPostMonths(slots, today) {
-  const months = new Map();
-  for (const slot of slots) {
-    const month = slot.date.slice(0, 7);
-    if (!months.has(month)) months.set(month, []);
-    months.get(month).push(slot);
-  }
-  const groups = [...months].map(([month, items]) => ({
-    month, items, filled: items.filter((slot) => slot.title).length,
-  }));
-  groups.sort((a, b) => Number(a.filled === a.items.length) - Number(b.filled === b.items.length));
-  return groups.map(({ month, items, filled }) => {
-    const complete = filled === items.length;
-    return `
-      <section data-month="${month}" class="post-month ${complete ? 'is-complete' : ''}">
-        <h4>${monthLabel(month)} <span data-post-month-status>${complete ? 'Wykonany' : `${filled}/${items.length}`}</span></h4>
-        ${items.map(({ date, title }) => `
-          <label class="field post-slot ${!title && date < today ? 'is-overdue' : ''}">
-            <span>${formatDate(date)}${!title && date < today ? ' · po terminie' : ''}</span>
-            <input type="text" name="${date}" value="${escapeHtml(title)}" placeholder="Tytuł publikacji">
-            <small class="post-slot-error" role="status"></small>
-          </label>
-        `).join('')}
-      </section>
-    `;
-  }).join('');
-}
-
-function renderIrregularPostRow(post) {
-  return `
-    <div class="irregular-post-row" data-id="${escapeHtml(post?.id || uid())}" ${post ? '' : 'data-draft'}>
-      <label class="field">
-        <span>Tytuł publikacji</span>
-        <input type="text" name="title" value="${escapeHtml(post?.title || '')}" placeholder="Wpisz tytuł">
-      </label>
-      <label class="field">
-        <span>Data (opcjonalnie)</span>
-        <input type="date" name="publishDate" min="1000-01-01" max="9999-12-31" value="${escapeHtml(post?.publishDate || '')}">
-      </label>
-      ${post?.content || post?.link || post?.keywords?.length ? `
-        <div><button class="ghost-button" type="button" data-action="preview-post" data-id="${escapeHtml(post.id)}">${icon('eye')}Podgląd</button></div>
-      ` : ''}
-      <small class="post-slot-error" role="status"></small>
-    </div>
-  `;
-}
-
-function renderPostsPage(firm) {
-  if (!ensureFirmPostCollectionsLoaded(firm)) {
-    return '<section class="section-band posts-panel"><p>Ładowanie danych postów…</p></section>';
-  }
-
-  const today = postTodayKey();
-  const activeTabId = ensurePostTabSelection(firm);
-  const tabs = firm.postTabs || [];
-  const activeTab = tabs.find((tab) => tab.id === activeTabId);
-  const overdue = overduePostTabs(firm, today);
-  const currentYear = Number(today.slice(0, 4));
-  const year = postYear ?? currentYear;
-  const posts = activeTab ? postsForTab(firm, activeTab.id) : [];
-  const slots = activeTab ? postSlots(activeTab, posts, `${year}-01-01`, `${year}-12-31`) : [];
-  const currentMonth = today.slice(0, 7);
-  const pastSlots = slots.filter(({ date }) => date.slice(0, 7) < currentMonth);
-  const upcomingSlots = slots.filter(({ date }) => date.slice(0, 7) >= currentMonth);
-  const pastMonthCount = new Set(pastSlots.map(({ date }) => date.slice(0, 7))).size;
-  const irregular = activeTab && isIrregularPostTab(activeTab);
-  const irregularPosts = irregular ? posts.filter((post) =>
-    (String(post.title || '').trim() || isOpenIrregularPost(post)) && String(post.publishDate || post.publicationYear).slice(0, 4) === String(year)) : [];
-  const assignedPosts = new Set([...slots.map((slot) => slot.post), ...irregularPosts]);
-  const archive = posts.filter((post) =>
-    String(post.slotDate || post.publishDate || post.publicationYear).slice(0, 4) === String(year)
-    && !assignedPosts.has(post)
-    && (!irregular || post.content || post.link || post.keywords?.length));
-
-  return `
-    <div class="firm-detail-page posts-page">
-      <div class="main-area">
-        ${firm.postStorageFallback ? `
-          <section class="section-band posts-panel post-storage-warning">
-            <strong>Posty działają w trybie lokalnym</strong>
-            <span>Dane w Firestore są niedostępne. Widok korzysta z danych zapisanych w stanie klienta.</span>
-          </section>
-        ` : ''}
-        <section class="section-band posts-header">
-          <div class="section-head">
-            <div>
-              <p class="eyebrow">Posty</p>
-              <h3>Harmonogram publikacji</h3>
-            </div>
-            <div class="posts-actions">
-              <button class="ghost-button" type="button" data-action="import-posts">${icon('upload')}Import CSV / Excel</button>
-              <button class="ghost-button" type="button" data-action="export-posts-csv">${icon('download')}CSV</button>
-              <button class="ghost-button" type="button" data-action="export-posts-excel">${icon('download')}Excel</button>
-              <button class="primary-button" type="button" data-action="add-post-tab">${icon('plus')}Dodaj podzakładkę</button>
-            </div>
-          </div>
-          <div class="post-tabs-grid">${tabs.map((tab) => renderPostTabButton(tab, overdue.includes(tab))).join('')}</div>
-        </section>
-        ${activeTab ? `
-          <section class="section-band posts-panel">
-            <div class="section-head">
-              <h3>${escapeHtml(activeTab.name)}</h3>
-              <div class="posts-actions" role="group" aria-label="Rok harmonogramu">
-                <button class="ghost-button" type="button" data-action="post-year" data-year="${year - 1}" aria-label="Poprzedni rok" ${year <= 1000 ? 'disabled' : ''}>‹</button>
-                <strong>${year}</strong>
-                <button class="ghost-button" type="button" data-action="post-year" data-year="${year + 1}" aria-label="Następny rok" ${year >= 9999 ? 'disabled' : ''}>›</button>
-                ${year !== currentYear ? `<button class="ghost-button" type="button" data-action="post-year" data-year="${currentYear}">Bieżący rok</button>` : ''}
-              </div>
-            </div>
-            ${irregular ? `
-              <div class="post-schedule" id="irregularPosts" data-tab-id="${escapeHtml(activeTab.id)}" data-year="${year}">
-                <p>Wpisz tytuł lub ustaw datę. O terminie bez tytułu przypomnimy e-mailem.</p>
-                <div class="irregular-post-rows">
-                  ${irregularPosts.map(renderIrregularPostRow).join('')}
-                  ${renderIrregularPostRow()}
-                </div>
-              </div>
-            ` : slots.length ? `
-              <div class="post-schedule" id="postSchedule" data-tab-id="${escapeHtml(activeTab.id)}" data-year="${year}">
-                <p>Tytuł zapisuje się automatycznie po opuszczeniu pola. Puste pole oznacza brak publikacji.</p>
-                ${upcomingSlots.length ? `<div class="post-months">${renderPostMonths(upcomingSlots, today)}</div>` : ''}
-                ${pastMonthCount ? `
-                  <details class="post-past-months">
-                    <summary>Minione miesiące (${pastMonthCount})</summary>
-                    <div class="post-months">${renderPostMonths(pastSlots, today)}</div>
-                  </details>
-                ` : ''}
-              </div>
-            ` : '<p>Brak terminów w tym roku.</p>'}
-            ${archive.length ? `
-              <details>
-                <summary>Wpisy poza harmonogramem (${archive.length})</summary>
-                <div class="post-list">${archive.map((post) => renderPostCard(post)).join('')}</div>
-              </details>
-            ` : ''}
-          </section>
-        ` : '<p>Dodaj podzakładkę, aby ustawić harmonogram.</p>'}
-      </div>
-    </div>
-  `;
-}
-
-function refreshPostMonth(input) {
-  const month = input.closest('.post-month');
-  const months = month.parentElement;
-  const fields = [...month.querySelectorAll('input')];
-  const filled = fields.filter((field) => field.defaultValue).length;
-  const complete = filled === fields.length;
-  const overdue = !input.defaultValue && input.name < postTodayKey();
-  const slot = input.closest('.post-slot');
-  slot.classList.toggle('is-overdue', overdue);
-  slot.querySelector('span').textContent = `${formatDate(input.name)}${overdue ? ' · po terminie' : ''}`;
-  month.classList.toggle('is-complete', complete);
-  month.querySelector('[data-post-month-status]').textContent = complete ? 'Wykonany' : `${filled}/${fields.length}`;
-
-  const ordered = [...months.children].sort((a, b) =>
-    Number(a.classList.contains('is-complete')) - Number(b.classList.contains('is-complete'))
-    || a.dataset.month.localeCompare(b.dataset.month));
-  const focusedMonth = document.activeElement?.closest('.post-month');
-  // Keep the focused field in the DOM while moving the surrounding months.
-  const anchor = ordered.indexOf(focusedMonth);
-  if (anchor === -1) {
-    months.append(...ordered);
-  } else {
-    for (const item of ordered.slice(0, anchor)) months.insertBefore(item, focusedMonth);
-    for (const item of ordered.slice(anchor + 1).reverse()) months.insertBefore(item, focusedMonth.nextSibling);
-  }
-}
-
-async function savePostTitle(firmId, tabId, date, title) {
-  const firm = state.firms.find((item) => item.id === firmId);
-  const tab = firm?.postTabs.find((item) => item.id === tabId);
-  if (!tab) return;
-  const slot = postSlots(tab, firm.posts || [], date, date)[0];
-  if (!slot || title === slot.title) return;
-  const now = new Date().toISOString();
-  const post = {
-    ...slot.post,
-    id: slot.post?.id || `slot-${tabId}-${date}`,
-    tabId,
-    slotDate: date,
-    publishDate: slot.post?.publishDate || date,
-    publicationYear: '',
-    status: 'published',
-    isCreated: false,
-    title,
-    createdAt: slot.post?.createdAt || now,
-    updatedAt: now,
-  };
-
-  await persistPostEdit(firm, post);
-}
-
-async function persistPostEdit(firm, post) {
-  await tryPostCloudWrite(firm, () => savePostDoc(firm, post), 'Zapis publikacji');
-  const currentFirm = state.firms.find((item) => item.id === firm.id);
-  if (!currentFirm?.postTabs.some((item) => item.id === post.tabId)) return;
-  currentFirm.posts = [...(currentFirm.posts || []).filter((item) => item.id !== post.id), post];
-  currentFirm.updatedAt = post.updatedAt;
-  if (firm.postStorageFallback) currentFirm.postStorageFallback = true;
-  persist();
-}
-
-function enqueuePostWrite(firmId, write) {
-  const save = (postTitleSaves.get(firmId) || Promise.resolve()).then(write);
-  postTitleSaves.set(firmId, save);
-  void save.finally(() => {
-    if (postTitleSaves.get(firmId) === save) postTitleSaves.delete(firmId);
-  });
-}
-
-function queueIrregularPostSave(row, firmId) {
-  const titleField = row.querySelector('[name="title"]');
-  const dateField = row.querySelector('[name="publishDate"]');
-  const title = titleField.value.trim();
-  const publishDate = dateField.value;
-  const error = row.querySelector('.post-slot-error');
-  if (!dateField.validity.valid) {
-    error.textContent = 'Podaj prawidłową datę publikacji.';
-    return;
-  }
-  error.textContent = '';
-  if (!title && !publishDate && row.hasAttribute('data-draft')) return;
-  const { tabId, year } = row.closest('#irregularPosts').dataset;
-  const { id } = row.dataset;
-  const previous = requestedPostTitles.get(row);
-  if (title === (previous?.title ?? titleField.defaultValue) &&
-      publishDate === (previous?.publishDate ?? dateField.defaultValue)) return;
-  const request = { title, publishDate };
-  requestedPostTitles.set(row, request);
-  if (row.hasAttribute('data-draft')) {
-    row.removeAttribute('data-draft');
-    row.parentElement.insertAdjacentHTML('beforeend', renderIrregularPostRow());
-  }
-
-  enqueuePostWrite(firmId, async () => {
-    try {
-      const firm = state.firms.find((item) => item.id === firmId);
-      if (!firm?.postTabs.some((tab) => tab.id === tabId && isIrregularPostTab(tab))) return;
-      const existing = firm.posts.find((post) => post.id === id);
-      const now = new Date().toISOString();
-      await persistPostEdit(firm, {
-        ...existing,
-        id,
-        tabId,
-        title,
-        publishDate,
-        publicationYear: publishDate ? '' : year,
-        status: title ? 'published' : 'scheduled',
-        isCreated: false,
-        createdAt: existing?.createdAt || now,
-        updatedAt: now,
-      });
-      refreshPostAlerts(firmId);
-      titleField.defaultValue = title;
-      dateField.defaultValue = publishDate;
-      if (requestedPostTitles.get(row) === request && !row.contains(document.activeElement) &&
-          ((!title && !publishDate) || (publishDate && publishDate.slice(0, 4) !== year))) row.remove();
-    } catch (err) {
-      console.error(err);
-      error.textContent = 'Zapis się nie udał. Wejdź w pole i opuść je, aby ponowić próbę.';
-    } finally {
-      if (requestedPostTitles.get(row) === request) requestedPostTitles.delete(row);
-    }
-  });
-}
-
-function refreshPostAlerts(firmId) {
-  const currentFirm = getSelectedFirm(state);
-  if (currentFirm?.id !== firmId) return;
-  updateSectionAlerts(currentFirm);
-  const overdueIds = new Set(overduePostTabs(currentFirm).map((tab) => tab.id));
-  for (const button of document.querySelectorAll('[data-action="select-post-tab"]')) {
-    button.closest('.post-tab-card').classList.toggle('is-overdue', overdueIds.has(button.dataset.id));
-  }
-  return true;
-}
-
-function queuePostTitleSave(input, schedule, firm) {
-  const title = input.value.trim();
-  const date = input.name;
-  const { tabId, year } = schedule.dataset;
-  if (title === (requestedPostTitles.get(input)?.title ?? input.defaultValue)) return;
-  const request = { title };
-  requestedPostTitles.set(input, request);
-  const error = input.closest('.post-slot').querySelector('.post-slot-error');
-  input.setAttribute('aria-busy', 'true');
-
-  enqueuePostWrite(firm.id, async () => {
-    try {
-      await savePostTitle(firm.id, tabId, date, title);
-      if (!refreshPostAlerts(firm.id)) return;
-      const currentSchedule = document.getElementById('postSchedule');
-      if (currentSchedule?.dataset.tabId !== tabId || currentSchedule.dataset.year !== year) return;
-      const field = currentSchedule.querySelector(`input[name="${date}"]`);
-      if (!field) return;
-      if (field.value === field.defaultValue || field.value.trim() === title) field.value = title;
-      field.defaultValue = title;
-      field.removeAttribute('aria-invalid');
-      field.closest('.post-slot').querySelector('.post-slot-error').textContent = '';
-      refreshPostMonth(field);
-    } catch (err) {
-      console.error(err);
-      error.textContent = 'Zapis się nie udał. Wejdź w pole i opuść je, aby ponowić próbę.';
-      input.setAttribute('aria-invalid', 'true');
-    } finally {
-      if (requestedPostTitles.get(input) === request) {
-        requestedPostTitles.delete(input);
-        input.removeAttribute('aria-busy');
-      }
-    }
-  });
-}
-
-// --- Modals ---
-
-function findPostTab(id) {
-  return getSelectedFirm(state)?.postTabs.find((tab) => tab.id === id) || null;
-}
-
-function findPost(id) {
-  return getSelectedFirm(state)?.posts.find((post) => post.id === id) || null;
-}
-
-function openPostTabModal(existing = null) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-
-  openModal(existing ? 'Edytuj podzakladke' : 'Dodaj podzakladke', `
-    <form id="postTabForm" class="form-grid">
-      ${labeledInput({ name: 'name', label: 'Nazwa', value: existing?.name || '', placeholder: 'Np. Wpisy Google', required: true })}
-      ${labeledInput({ name: 'frequency', label: 'Częstotliwość', type: 'select', value: normalizePostFrequency(existing?.frequency), options: POST_FREQUENCY_OPTIONS })}
-      ${labeledInput({ name: 'startDate', label: 'Data pierwszego terminu', type: 'date', value: existing?.startDate || postTodayKey(), required: true })}
-      <div class="modal-actions ${existing ? 'is-split' : ''}">
-        ${existing ? '<button class="ghost-button tone-danger" type="button" id="deletePostTabButton">Usun z wpisami</button>' : '<span></span>'}
-        <div class="modal-actions-group">
-          <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-          <button class="primary-button" type="submit">${existing ? 'Zapisz' : 'Dodaj'}</button>
-        </div>
-      </div>
-    </form>
-  `);
-
-  document.getElementById('deletePostTabButton')?.addEventListener('click', async () => {
-    if (!existing) return;
-    if (!confirm(`Usunac podzakladke "${existing.name}" razem ze wszystkimi wpisami?`)) return;
-    await tryPostCloudWrite(firm, () => deletePostTabDoc(firm, existing.id), 'Usuwanie podzakładki postów');
-    markPostTabDeleted(firm, existing.id);
-    firm.updatedAt = new Date().toISOString();
-    state.ui.activePostTabId = firm.postTabs[0]?.id || null;
-    persistAndFlush();
-    closeModal();
-    render();
-  });
-
-  document.getElementById('postTabForm').addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
-    const now = new Date().toISOString();
-    const tab = {
-      id: existing?.id || uid(),
-      name: String(data.get('name') || '').trim(),
-      frequency: normalizePostFrequency(data.get('frequency')),
-      startDate: String(data.get('startDate') || postTodayKey()),
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-    };
-    if (!tab.name || !isPostDate(tab.startDate)) {
-      alert('Podaj nazwę i prawidłową datę pierwszego terminu.');
-      return;
-    }
-    await tryPostCloudWrite(firm, () => savePostTabDoc(firm, tab), 'Zapis podzakładki postów');
-    firm.postTabs = existing
-      ? (firm.postTabs || []).map((item) => item.id === tab.id ? tab : item)
-      : [...(firm.postTabs || []), tab];
-    firm.updatedAt = now;
-    state.ui.activePostTabId = tab.id;
-    persistAndFlush();
-    closeModal();
-    render();
-  });
-}
-
-function openPostModal(existing = null, template = null) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const activeTabId = ensurePostTabSelection(firm);
-  if (!activeTabId) return;
-  const source = existing || template || {};
-
-  openModal(existing ? 'Edytuj wpis' : 'Dodaj wpis', `
-    <form id="postForm" class="form-grid post-form">
-      ${labeledInput({ name: 'tabId', label: 'Podzakladka', type: 'select', value: source.tabId || activeTabId, options: (firm.postTabs || []).map((tab) => ({ value: tab.id, label: tab.name })) })}
-      ${labeledInput({ name: 'status', label: 'Status', type: 'select', value: source.status || 'scheduled', options: POST_STATUS_OPTIONS })}
-      ${labeledInput({ name: 'publishDate', label: 'Data', type: 'date', value: source.publishDate || todayKey(), required: true })}
-      ${labeledInput({ name: 'title', label: 'Tytul', value: source.title || '', required: true })}
-      ${labeledInput({ name: 'link', label: 'Link', value: source.link || '', placeholder: 'https://adres-strony.pl/wpis' })}
-      <label class="field field-span-2">
-        <span>Tresc artykulu</span>
-        <textarea name="content" rows="10" placeholder="Wklej lub opisz tresc materialu">${escapeHtml(source.content || '')}</textarea>
-      </label>
-      <label class="field field-span-2">
-        <span>Slowa kluczowe</span>
-        <input name="keywords" value="${escapeHtml(postKeywordText(source))}" placeholder="fraza 1, fraza 2, fraza 3" />
-      </label>
-      ${modalActions(existing ? 'Zapisz wpis' : 'Dodaj wpis')}
-    </form>
-  `);
-
-  const form = document.getElementById('postForm');
-
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const now = new Date().toISOString();
-    const link = normalizePostLink(data.get('link'));
-    if (link && !safePostLink(link)) {
-      alert('Podaj poprawny link zaczynający się od http:// albo https://.');
-      return;
-    }
-    const post = {
-      id: existing?.id || uid(),
-      tabId: String(data.get('tabId') || activeTabId),
-      status: String(data.get('status') || 'scheduled') === 'published' ? 'published' : 'scheduled',
-      isCreated: String(data.get('status') || 'scheduled') === 'published' ? false : Boolean(existing?.isCreated),
-      slotDate: existing?.slotDate || '',
-      publishDate: String(data.get('publishDate') || todayKey()),
-      title: String(data.get('title') || '').trim(),
-      link,
-      content: String(data.get('content') || '').trim(),
-      keywords: splitKeywords(data.get('keywords')),
-      dismissedSimilarSignatures: existing?.dismissedSimilarSignatures || [],
-      createdAt: existing?.createdAt || now,
-      updatedAt: now,
-    };
-
-    await tryPostCloudWrite(firm, () => savePostDoc(firm, post), 'Zapis wpisu');
-    firm.posts = [
-      ...(firm.posts || []).filter((item) => item.id !== post.id),
-      post,
-    ];
-    firm.updatedAt = now;
-    state.ui.activePostTabId = post.tabId;
-    persistAndFlush();
-    closeModal();
-    render();
-  });
-}
-
-function openPostPreview(post) {
-  if (!post) return;
-  const tab = findPostTab(post.tabId);
-  const postLink = safePostLink(post.link);
-  openModal('Podglad wpisu', `
-    <div class="post-preview-modal" data-preview-post-id="${escapeHtml(post.id)}">
-      <p class="eyebrow">${escapeHtml(tab?.name || 'Posty')}</p>
-      <div class="post-preview-copy-row">
-        <h3>${escapeHtml(post.title || 'Bez tytulu')}</h3>
-        <button class="ghost-button post-copy-button" type="button" data-action="copy-post-preview-field" data-id="${escapeHtml(post.id)}" data-copy-field="title">${icon('copy')}Kopiuj tytuł</button>
-      </div>
-      <div class="post-preview-meta">
-        <span>${post.status === 'published' ? 'Opublikowane' : 'Zaplanowane'}</span>
-        <span>${formatDate(post.publishDate)}</span>
-      </div>
-      ${post.keywords?.length ? `<div class="keyword-row">${post.keywords.map((keyword) => `<span>${escapeHtml(keyword)}</span>`).join('')}</div>` : ''}
-      ${postLink ? `<a class="post-link-pill" href="${escapeHtml(postLink)}" target="_blank" rel="noopener noreferrer">${icon('link')}<span>${escapeHtml(postLinkLabel(post.link))}</span></a>` : ''}
-      <div class="post-preview-copy-row">
-        <strong>Treść</strong>
-        <button class="ghost-button post-copy-button" type="button" data-action="copy-post-preview-field" data-id="${escapeHtml(post.id)}" data-copy-field="content">${icon('copy')}Kopiuj treść</button>
-      </div>
-      <div class="post-full-content">${escapeHtml(post.content || 'Brak tresci.').replace(/\n/g, '<br>')}</div>
-    </div>
-  `);
-}
-
-function postExportRows(firm) {
-  const tabs = firm.postTabs || [];
-  const rows = [];
-  for (const tab of tabs) {
-    const posts = postsForTab(firm, tab.id);
-    if (!posts.length) {
-      rows.push({
-        firma_id: firm.id || '',
-        firma_nazwa: stripEmoji(firmDisplayName(firm)),
-        podzakladka: tab.name,
-        podzakladka_id: tab.id,
-        czestotliwosc: tab.frequency,
-        data_poczatkowa: tab.startDate,
-        status: '',
-        utworzone: '',
-        data: '',
-        rok: '',
-        termin: '',
-        tytul: '',
-        id: '',
-        link: '',
-        tresc: '',
-        slowa_kluczowe: '',
-        pominiete_podobienstwa: '',
-      });
-      continue;
-    }
-    for (const post of posts) {
-      rows.push({
-        firma_id: firm.id || '',
-        firma_nazwa: stripEmoji(firmDisplayName(firm)),
-        podzakladka: tab.name,
-        podzakladka_id: tab.id,
-        czestotliwosc: tab.frequency,
-        data_poczatkowa: tab.startDate,
-        status: post.status,
-        utworzone: post.status !== 'published' && post.isCreated ? 'tak' : '',
-        data: post.publishDate,
-        rok: post.publicationYear || '',
-        termin: post.slotDate || '',
-        tytul: post.title,
-        id: post.id || '',
-        link: stripEmoji(post.link || ''),
-        tresc: stripEmoji(post.content),
-        slowa_kluczowe: stripEmoji(postKeywordText(post)),
-        pominiete_podobienstwa: JSON.stringify(post.dismissedSimilarSignatures || []),
-      });
-    }
-  }
-  return rows;
-}
-
-function downloadBlob(filename, content, type) {
-  const blob = content instanceof Blob ? content : new Blob([content], { type });
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement('a');
-  link.href = url;
-  link.download = filename;
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-}
-
-function csvEscape(value) {
-  return `"${String(value ?? '').replace(/"/g, '""')}"`;
-}
-
-function exportPostsCsv() {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const headers = ['firma_id', 'firma_nazwa', 'podzakladka', 'podzakladka_id', 'czestotliwosc', 'data_poczatkowa', 'status', 'utworzone', 'data', 'rok', 'termin', 'tytul', 'id', 'link', 'tresc', 'slowa_kluczowe', 'pominiete_podobienstwa'];
-  const rows = postExportRows(firm);
-  const csv = '\ufeff' + [
-    headers.join(','),
-    ...rows.map((row) => headers.map((key) => csvEscape(row[key])).join(',')),
-  ].join('\n');
-  downloadBlob(`posty-${firmDisplayName(firm) || 'firma'}.csv`, csv, 'text/csv;charset=utf-8');
-}
-
-function exportPostsExcelFallback(firm) {
-  const headers = ['Firma ID', 'Firma nazwa', 'Podzakladka', 'Podzakladka_id', 'Czestotliwosc', 'Data poczatkowa', 'Status', 'Utworzone', 'Data', 'Rok', 'Termin', 'Tytul', 'ID', 'Link', 'Tresc', 'Slowa kluczowe', 'Pominiete podobienstwa'];
-  const keys = ['firma_id', 'firma_nazwa', 'podzakladka', 'podzakladka_id', 'czestotliwosc', 'data_poczatkowa', 'status', 'utworzone', 'data', 'rok', 'termin', 'tytul', 'id', 'link', 'tresc', 'slowa_kluczowe', 'pominiete_podobienstwa'];
-  const rows = postExportRows(firm);
-  const html = `
-    <html><head><meta charset="utf-8"></head><body>
-      <table>
-        <thead><tr>${headers.map((header) => `<th>${escapeHtml(header)}</th>`).join('')}</tr></thead>
-        <tbody>${rows.map((row) => `<tr>${keys.map((key) => `<td>${escapeHtml(row[key])}</td>`).join('')}</tr>`).join('')}</tbody>
-      </table>
-    </body></html>
-  `;
-  downloadBlob(`posty-${firmDisplayName(firm) || 'firma'}.xls`, html, 'application/vnd.ms-excel;charset=utf-8');
-}
-
-function loadXlsxLibrary() {
-  if (window.XLSX) return Promise.resolve(window.XLSX);
-  return new Promise((resolve, reject) => {
-    const script = document.createElement('script');
-    script.src = XLSX_CDN_URL;
-    script.async = true;
-    script.onload = () => resolve(window.XLSX);
-    script.onerror = reject;
-    document.head.appendChild(script);
-  });
-}
-
-async function exportPostsExcel() {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  try {
-    const XLSX = await loadXlsxLibrary();
-    const worksheet = XLSX.utils.json_to_sheet(postExportRows(firm));
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'Posty');
-    XLSX.writeFile(workbook, `posty-${firmDisplayName(firm) || 'firma'}.xlsx`);
-  } catch (err) {
-    console.warn('XLSX export fallback:', err);
-    exportPostsExcelFallback(firm);
-  }
-}
-
-function parseCsv(text) {
-  const headerLine = String(text || '').split(/\r?\n/, 1)[0] || '';
-  const delimiter = (headerLine.match(/;/g) || []).length > (headerLine.match(/,/g) || []).length ? ';' : ',';
-  const rows = [];
-  let row = [];
-  let cell = '';
-  let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const char = text[i];
-    const next = text[i + 1];
-    if (char === '"' && quoted && next === '"') {
-      cell += '"';
-      i += 1;
-    } else if (char === '"') {
-      quoted = !quoted;
-    } else if (char === delimiter && !quoted) {
-      row.push(cell);
-      cell = '';
-    } else if ((char === '\n' || char === '\r') && !quoted) {
-      if (char === '\r' && next === '\n') i += 1;
-      row.push(cell);
-      rows.push(row);
-      row = [];
-      cell = '';
-    } else {
-      cell += char;
-    }
-  }
-  row.push(cell);
-  if (row.some((value) => value !== '')) rows.push(row);
-  return rows;
-}
-
-function rowsToPostImport(records) {
-  if (!records.length) return [];
-  const headers = records[0].map((header) => String(header || '').replace(/^\ufeff/, '').trim().toLowerCase());
-  return records.slice(1).map((row) => {
-    const obj = {};
-    headers.forEach((header, index) => {
-      obj[header] = row[index] || '';
-    });
-    return obj;
-  });
-}
-
-function importRowValue(row, keys) {
-  for (const key of keys) {
-    if (row[key] !== undefined && row[key] !== null && String(row[key]).trim() !== '') {
-      return row[key];
-    }
-  }
-  return '';
-}
-
-function importTextValue(row, keys) {
-  return stripEmoji(importRowValue(row, keys));
-}
-
-function normalizeImportName(value) {
-  return stripEmoji(value).toLowerCase().replace(/\s+/g, ' ');
-}
-
-function validatePostImportOwner(firm, rows) {
-  const firmIds = Array.from(new Set(rows
-    .map((row) => String(importRowValue(row, ['firma_id', 'firma id', 'firm_id', 'id firmy']) || '').trim())
-    .filter(Boolean)));
-  const firmNames = Array.from(new Set(rows
-    .map((row) => String(importRowValue(row, ['firma_nazwa', 'firma nazwa', 'firm_name', 'nazwa firmy']) || '').trim())
-    .filter(Boolean)));
-  const currentName = firmDisplayName(firm);
-
-  if (firmIds.some((firmId) => firmId !== firm.id)) {
-    const source = firmNames[0] ? `"${firmNames[0]}"` : `ID: ${firmIds[0]}`;
-    alert(`Ten plik wygląda na eksport dla innej firmy (${source}). Jesteś teraz w firmie "${currentName}". Import został przerwany.`);
-    return false;
-  }
-
-  if (!firmIds.length) {
-    if (firmNames.length && !firmNames.some((name) => normalizeImportName(name) === normalizeImportName(currentName))) {
-      return confirm(`Ten plik nie ma technicznego ID firmy, ale nazwa w pliku to "${firmNames[0]}", a obecna firma to "${currentName}". Czy na pewno chcesz kontynuować import?`);
-    }
-    return confirm(`Ten plik nie ma technicznego ID firmy, więc nie mogę w 100% potwierdzić, że należy do "${currentName}". Kontynuować import?`);
-  }
-
-  return true;
-}
-
-function dismissedSimilarSignaturesFromImport(value, fallback = []) {
-  if (Array.isArray(value)) return value.map((item) => String(item || '').trim()).filter(Boolean);
-  const raw = String(value || '').trim();
-  if (!raw) return [...fallback];
-  try {
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.map((item) => String(item || '').trim()).filter(Boolean);
-  } catch (_) {
-    // Keep compatibility with hand-edited sheets.
-  }
-  return raw
-    .split(/\s*;;\s*|\r?\n/)
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function normalizeImportedContentKey(value) {
-  return normalizeTopicText(stripEmoji(value)).slice(0, 24).join(' ');
-}
-
-function importBooleanValue(value, fallback = false) {
-  const raw = String(value ?? '').trim().toLowerCase();
-  if (!raw) return Boolean(fallback);
-  return ['1', 'true', 'tak', 'yes', 'utworzone', 'utworzony'].includes(raw);
-}
-
-function findImportedPostMatches(firm, tabId, rowPostId, publishDate, content = '', keywords = []) {
-  const posts = firm.posts || [];
-  const byId = rowPostId ? posts.find((post) => post.id === rowPostId) : null;
-  if (byId) return [byId];
-  const dateKey = String(publishDate || '').slice(0, 10);
-  const contentKey = normalizeImportedContentKey(content);
-  const keywordTokens = normalizeKeywordTokens(Array.isArray(keywords) ? keywords.join(', ') : keywords);
-  const matches = posts.filter((post) => {
-    const postDateKey = String(post.publishDate || '').slice(0, 10);
-    const postContentKey = normalizeImportedContentKey(post.content);
-    const keywordMatch = keywordMatchScore(keywordTokens, postKeywordTokens(post));
-    if (keywordMatch.common && (keywordMatch.exact || keywordMatch.score >= 0.8) && dateKey && postDateKey === dateKey) return true;
-    if (keywordMatch.common && (keywordMatch.exact || keywordMatch.score >= 0.8) && contentKey && postContentKey === contentKey) return true;
-    return false;
-  });
-
-  const uniqueMatches = [...(byId ? [byId] : []), ...matches]
-    .filter((post, index, list) => list.findIndex((item) => item.id === post.id) === index);
-
-  return uniqueMatches.sort((a, b) => {
-    if (byId) {
-      if (a.id === byId.id) return -1;
-      if (b.id === byId.id) return 1;
-    }
-    const aSameTab = a.tabId === tabId ? 1 : 0;
-    const bSameTab = b.tabId === tabId ? 1 : 0;
-    if (aSameTab !== bSameTab) return bSameTab - aSameTab;
-    const aSameDate = String(a.publishDate || '').slice(0, 10) === dateKey ? 1 : 0;
-    const bSameDate = String(b.publishDate || '').slice(0, 10) === dateKey ? 1 : 0;
-    return bSameDate - aSameDate;
-  });
-}
-
-function normalizeImportCompareValue(value) {
-  return String(value ?? '').replace(/\r\n/g, '\n').trim();
-}
-
-function normalizeImportCompareList(value) {
-  return (Array.isArray(value) ? value : [])
-    .map((item) => normalizeImportCompareValue(item))
-    .filter(Boolean)
-    .sort();
-}
-
-function sameImportList(left, right) {
-  const leftList = normalizeImportCompareList(left);
-  const rightList = normalizeImportCompareList(right);
-  return leftList.length === rightList.length && leftList.every((item, index) => item === rightList[index]);
-}
-
-function shortImportValue(value, maxLength = 180) {
-  const text = normalizeImportCompareValue(value).replace(/\s+/g, ' ');
-  if (!text) return 'puste';
-  return text.length > maxLength ? `${text.slice(0, maxLength)}...` : text;
-}
-
-function importFieldChangeDetail(label, oldValue, newValue) {
-  const oldText = normalizeImportCompareValue(oldValue);
-  const newText = normalizeImportCompareValue(newValue);
-  return {
-    label,
-    before: label === 'link' ? `${oldText.length} znaków` : shortImportValue(oldText),
-    after: label === 'link' ? `${newText.length} znaków` : shortImportValue(newText),
-    meta: label === 'treść' ? `${oldText.length} -> ${newText.length} znaków` : '',
-  };
-}
-
-function importKeywordChangeDetail(oldKeywords, newKeywords) {
-  const oldList = normalizeImportCompareList(oldKeywords);
-  const newList = normalizeImportCompareList(newKeywords);
-  return {
-    label: 'słowa kluczowe',
-    before: oldList.join(', ') || 'puste',
-    after: newList.join(', ') || 'puste',
-    meta: `${oldList.length} -> ${newList.length}`,
-  };
-}
-
-function postImportChanges(before, after) {
-  if (!before) return [];
-  const checks = [
-    ['tabId', 'podzakładka', before.tabId, after.tabId],
-    ['status', 'status', before.status, after.status],
-    ['isCreated', 'utworzone', before.isCreated ? 'tak' : 'nie', after.isCreated ? 'tak' : 'nie'],
-    ['publishDate', 'data', before.publishDate, after.publishDate],
-    ['publicationYear', 'rok wpisu bez daty', before.publicationYear, after.publicationYear],
-    ['slotDate', 'termin', before.slotDate, after.slotDate],
-    ['title', 'tytuł', before.title, after.title],
-    ['link', 'link', before.link, after.link],
-    ['content', 'treść', before.content, after.content],
+  if (state.ui.activeTab === 'operations') return renderHistoryPanel(firm);
+  const today = warsawDateKey();
+  const { account, totals, budgetRows, deposits, refundDue } = financeSummary(firm, today);
+  const summary = [
+    ['Budżet okres', budgetRows[0][1] / 100],
+    ['Budżet rok', budgetRows[1][1] / 100],
+    ['Do zwrotu', refundDue],
+    ['Wynagrodzenia do zapłaty', totals.totalOutstandingCompensation],
+    ...(totals.credit ? [['Dostępna nadpłata', totals.credit]] : []),
+    ['Łącznie do zapłaty', totals.amountDue],
   ];
-  const changes = checks
-    .filter(([, , oldValue, newValue]) => normalizeImportCompareValue(oldValue) !== normalizeImportCompareValue(newValue))
-    .map(([, label, oldValue, newValue]) => importFieldChangeDetail(label, oldValue, newValue));
-  if (!sameImportList(before.keywords, after.keywords)) {
-    changes.push(importKeywordChangeDetail(before.keywords, after.keywords));
+  function renderDeposit(entry) {
+    const index = firm.walletEntries.indexOf(entry);
+    const detail = account.depositDetails.get(entry);
+    const usesCredit = !entry.amount && detail?.usedSources.length;
+    return `<div class="deposit-history-row">
+      <details><summary>${formatDate(entry.date)} · ${usesCredit ? 'Rozliczenie nadpłaty' : formatCurrency(entry.amount)}</summary>
+        ${(detail?.allocations || []).map((item) =>
+          `<div class="finance-line"><span>${escapeHtml(item.label)} · ${formatDate(item.date)}</span><strong>${formatCurrency(item.amountCents / 100)}</strong></div>`).join('')}
+        ${(detail?.usedSources || []).map((source) => `<div class="finance-line"><span>Wykorzystano nadpłatę · ${escapeHtml(creditSourceLabel(source))}</span>
+          <strong>${formatCurrency(source.usedCents / 100)}</strong></div>`).join('')}
+        ${detail?.createdCents ? `<div class="finance-line"><span>Nadpłata z tej wpłaty</span><strong>${formatCurrency(detail.createdCents / 100)}</strong></div>` : ''}
+      </details><div class="deposit-actions">
+        <button type="button" class="ghost-button" data-action="edit-wallet-income" data-index="${index}">Edytuj wpłatę</button>
+        <button type="button" class="ghost-button tone-danger" data-action="delete-wallet-entry" data-index="${index}">Usuń wpłatę</button>
+      </div></div>`;
   }
-  return changes;
-}
-
-function importResultText(summary) {
-  const lines = [
-    `Import zakonczony. Dodano wpisow: ${summary.imported}. Zaktualizowano: ${summary.updated}. Bez zmian: ${summary.unchanged}. Nowe podzakladki: ${summary.createdTabs}.`,
-  ];
-  if (summary.importedItems.length) {
-    lines.push('', 'Dodane:');
-    summary.importedItems.forEach((item) => lines.push(`- ${item.title}`));
-  }
-  if (summary.updatedItems.length) {
-    lines.push('', 'Zmienione:');
-    summary.updatedItems.forEach((item) => {
-      lines.push(`- ${item.title}`);
-      item.changes.forEach((change) => {
-        lines.push(`  ${change.label}${change.meta ? ` (${change.meta})` : ''}`);
-        lines.push(`    Przed: ${change.before}`);
-        lines.push(`    Po: ${change.after}`);
-      });
-    });
-  }
-  return lines.join('\n');
-}
-
-function renderImportChange(change) {
-  return `
-    <div class="import-change-row">
-      <strong>${escapeHtml(change.label)}${change.meta ? ` <span>${escapeHtml(change.meta)}</span>` : ''}</strong>
-      <div class="import-compare-grid">
-        <div><span>Przed</span><p>${escapeHtml(change.before)}</p></div>
-        <div><span>Po</span><p>${escapeHtml(change.after)}</p></div>
-      </div>
-    </div>
-  `;
-}
-
-function renderImportItemDetails(item, tone) {
-  return `
-    <details class="import-result-item ${tone === 'new' ? 'is-new' : ''}">
-      <summary>
-        <span>${escapeHtml(item.title)}</span>
-        <small>${tone === 'new' ? 'Dodano' : `${item.changes.length} zmian`}</small>
-      </summary>
-      ${tone === 'new' ? '<p class="import-result-note">Nowy wpis dodany z importowanego pliku.</p>' : item.changes.map(renderImportChange).join('')}
-    </details>
-  `;
-}
-
-function openImportResultModal(summary) {
-  const reportText = importResultText(summary);
-  openModal('Wynik importu', `
-    <section class="import-result-modal">
-      <div class="import-result-summary">
-        <span>Dodano <strong>${summary.imported}</strong></span>
-        <span>Zaktualizowano <strong>${summary.updated}</strong></span>
-        <span>Bez zmian <strong>${summary.unchanged}</strong></span>
-        <span>Nowe podzakładki <strong>${summary.createdTabs}</strong></span>
-      </div>
-      <div class="import-result-actions">
-        <button class="ghost-button" type="button" data-action="copy-import-report" data-report="${escapeHtml(reportText)}">${icon('copy')}Kopiuj raport</button>
-        <button class="ghost-button" type="button" data-action="close-modal">Zamknij</button>
-      </div>
-      <div class="import-result-list">
-        ${summary.importedItems.length ? `<h3>Dodane</h3>${summary.importedItems.map((item) => renderImportItemDetails(item, 'new')).join('')}` : ''}
-        ${summary.updatedItems.length ? `<h3>Zmienione</h3>${summary.updatedItems.map((item) => renderImportItemDetails(item, 'changed')).join('')}` : ''}
-        ${!summary.importedItems.length && !summary.updatedItems.length ? '<p class="empty-msg">Nie wykryto zmian w importowanych wpisach.</p>' : ''}
-      </div>
+  return `<div class="finance-page"><header class="finance-heading"><h1>Finanse</h1>
+    <button class="ghost-button" data-action="edit-firm">${icon('edit')}Edytuj firmę</button></header>
+    <section class="section-band finance-summary" aria-label="Podsumowanie finansów">
+      ${summary.map(([label, amount]) => `<div><span>${label}</span><strong>${formatCurrency(amount)}</strong></div>`).join('')}
     </section>
-  `, { wide: true });
-}
-
-async function importPostRows(importRows) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  if (!importRows.length) return;
-  if (!validatePostImportOwner(firm, importRows)) return;
-  const now = new Date().toISOString();
-  const draft = { ...firm };
-  const tabsById = new Map((firm.postTabs || []).map((tab) => [tab.id, tab]));
-  const tabByName = new Map((firm.postTabs || []).map((tab) => [normalizeImportName(tab.name), tab]));
-  const changedTabs = new Map();
-  const changedPosts = new Map();
-  let imported = 0;
-  let updated = 0;
-  let unchanged = 0;
-  const importedItems = [];
-  const updatedItems = [];
-  let createdTabs = 0;
-
-  for (const row of importRows) {
-    const tabName = String(importRowValue(row, ['podzakladka', 'podzakładka', 'category'])).trim();
-    if (!tabName) continue;
-    const tabId = String(importRowValue(row, ['podzakladka_id'])).trim();
-    const rowPostId = String(importRowValue(row, ['id', 'post_id', 'id_wpisu', 'id wpisu'])).trim();
-    if ([tabId, rowPostId].some((id) => id === '.' || id === '..' || id.includes('/'))) {
-      throw new Error('Nieprawidłowy identyfikator w pliku importu.');
-    }
-    const startDate = String(importRowValue(row, ['data_poczatkowa', 'data poczatkowa', 'data początkowa'])).trim();
-    const slotDate = String(importRowValue(row, ['termin'])).trim();
-    if ((startDate && !isPostDate(startDate)) || (slotDate && !isPostDate(slotDate))) {
-      throw new Error('Nieprawidłowa data w pliku importu.');
-    }
-
-    let restoredId = tabId;
-    while (firm.deletedPostTabs?.[restoredId] === true) restoredId = `restored-${restoredId}`;
-    let tab = tabId ? tabsById.get(restoredId) : tabByName.get(normalizeImportName(tabName));
-    if (!tab || tabId) {
-      // Restore a deleted tab under a new ID so its deletion marker remains effective.
-      const id = tab?.id || restoredId || uid();
-      const frequency = normalizePostFrequency(importRowValue(row, ['czestotliwosc', 'częstotliwość']), tab?.frequency);
-      const nextTab = {
-        id,
-        name: tabName,
-        frequency,
-        startDate: startDate || tab?.startDate || postTodayKey(),
-        createdAt: tab?.createdAt || now,
-        updatedAt: now,
-      };
-      if (!tab || tab.name !== nextTab.name || tab.frequency !== nextTab.frequency || tab.startDate !== nextTab.startDate) {
-        if (!tab) createdTabs += 1;
-        tab = nextTab;
-        changedTabs.set(id, tab);
-      }
-      if (tabId) tabsById.set(restoredId, tab);
-      tabByName.set(normalizeImportName(tab.name), tab);
-    }
-
-    const importedTitle = String(importRowValue(row, ['tytul', 'tytuł'])).trim();
-    const importedLinkRaw = importTextValue(row, ['link', 'url', 'adres url', 'link do publikacji']);
-    const importedLink = importedLinkRaw ? normalizePostLink(importedLinkRaw) : '';
-    if (importedLink && !safePostLink(importedLink)) continue;
-    const importedContent = String(importTextValue(row, ['tresc', 'treść']) || '').trim();
-    const importedDate = String(importRowValue(row, ['data', 'date']) || '').slice(0, 10);
-    const importedYear = String(importRowValue(row, ['rok'])).trim();
-    if (importedYear && !/^[1-9]\d{3}$/.test(importedYear)) throw new Error('Nieprawidłowy rok w pliku importu.');
-    const importedKeywords = splitKeywords(importTextValue(row, ['slowa_kluczowe', 'slowa kluczowe', 'słowa kluczowe', 'keywords']));
-    const rowStatus = String(importRowValue(row, ['status'])).toLowerCase();
-    const dateOnly = isIrregularPostTab(tab) && isPostDate(importedDate) && !importedTitle
-      && (!rowStatus || rowStatus === 'scheduled' || rowStatus === 'zaplanowane');
-    if (!dateOnly && !slotDate && !rowPostId && !importedTitle && !importedContent && !importedLink) continue;
-    const existingPost = slotDate
-      ? (draft.posts || []).find((post) => post.tabId === tab.id && post.slotDate === slotDate)
-        || (draft.posts || []).find((post) => rowPostId && post.id === rowPostId)
-      : findImportedPostMatches(draft, tab.id, rowPostId, importedDate || postTodayKey(), importedContent, importedKeywords)[0];
-    if (!dateOnly && !slotDate && !existingPost && !importedTitle && !importedContent && !importedLink) continue;
-    const status = dateOnly ? 'scheduled' : slotDate || rowStatus === 'published' || rowStatus === 'opublikowane'
-      ? 'published'
-      : rowStatus === 'scheduled' || rowStatus === 'zaplanowane'
-        ? 'scheduled'
-        : (existingPost?.status || 'scheduled');
-    const isCreated = status === 'published'
-      ? false
-      : importBooleanValue(importRowValue(row, ['utworzone', 'utworzony', 'created', 'isCreated']), existingPost?.isCreated);
-    const post = {
-      id: existingPost?.id || rowPostId || (slotDate ? `slot-${tab.id}-${slotDate}` : uid()),
-      tabId: tab.id,
-      status,
-      isCreated,
-      slotDate: slotDate || existingPost?.slotDate || '',
-      publicationYear: importedDate ? '' : importedYear || existingPost?.publicationYear || '',
-      publishDate: importedDate || (importedYear ? '' : existingPost?.publishDate ?? (slotDate || postTodayKey())),
-      title: dateOnly || slotDate || importedYear ? importedTitle : importedTitle || existingPost?.title || '',
-      link: importedLink || existingPost?.link || '',
-      content: importedContent || existingPost?.content || '',
-      keywords: importedKeywords.length ? importedKeywords : (existingPost?.keywords || []),
-      dismissedSimilarSignatures: dismissedSimilarSignaturesFromImport(
-        importRowValue(row, ['pominiete_podobienstwa', 'pominiete podobienstwa', 'pominięte podobieństwa', 'dismissedSimilarSignatures']),
-        existingPost?.dismissedSimilarSignatures || [],
-      ),
-      createdAt: existingPost?.createdAt || now,
-      updatedAt: now,
-    };
-    const changes = existingPost ? postImportChanges(existingPost, post) : [];
-    if (existingPost && !changes.length) {
-      unchanged += 1;
-      continue;
-    }
-    draft.posts = [
-      ...(draft.posts || []).filter((item) => item.id !== post.id),
-      post,
-    ];
-    changedPosts.set(post.id, post);
-    if (existingPost) {
-      updated += 1;
-      updatedItems.push({
-        title: post.title || post.id || 'Bez tytulu',
-        changes,
-      });
-    } else {
-      imported += 1;
-      importedItems.push({
-        title: post.title || post.id || 'Bez tytulu',
-      });
-    }
-  }
-
-  if (changedTabs.size || changedPosts.size) {
-    await tryPostCloudWrite(firm, () => savePostCollections(firm, changedTabs.values(), changedPosts.values()), 'Import postów');
-    const tabIds = new Set((firm.postTabs || []).map((tab) => tab.id));
-    firm.postTabs = [
-      ...(firm.postTabs || []).map((tab) => changedTabs.get(tab.id) || tab),
-      ...[...changedTabs.values()].filter((tab) => !tabIds.has(tab.id)),
-    ];
-    firm.posts = [...(firm.posts || []).filter((post) => !changedPosts.has(post.id)), ...changedPosts.values()];
-    firm.updatedAt = now;
-    persistAndFlush();
-    render();
-  }
-  openImportResultModal({
-    imported,
-    updated,
-    unchanged,
-    createdTabs,
-    importedItems,
-    updatedItems,
-  });
-}
-
-async function importPostsFile() {
-  const input = document.createElement('input');
-  input.type = 'file';
-  input.accept = '.csv,.xls,.xlsx';
-  input.addEventListener('change', async () => {
-    const file = input.files?.[0];
-    if (!file) return;
-    const ext = file.name.split('.').pop().toLowerCase();
-    try {
-      await postTitleSaves.get(getSelectedFirm(state)?.id);
-      if (ext === 'csv') {
-        await importPostRows(rowsToPostImport(parseCsv(await file.text())));
-        return;
-      }
-      if (ext === 'xls') {
-        const html = await file.text();
-        const doc = new DOMParser().parseFromString(html, 'text/html');
-        const records = [...doc.querySelectorAll('tr')].map((tr) => [...tr.children].map((td) => td.textContent || ''));
-        await importPostRows(rowsToPostImport(records));
-        return;
-      }
-      const XLSX = await loadXlsxLibrary();
-      const buffer = await file.arrayBuffer();
-      const workbook = XLSX.read(buffer, { type: 'array' });
-      const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(firstSheet, { defval: '' });
-      await importPostRows(rows.map((row) => {
-        const normalized = {};
-        Object.keys(row).forEach((key) => {
-          normalized[String(key).trim().toLowerCase()] = row[key];
-        });
-        return normalized;
-      }));
-    } catch (err) {
-      console.error(err);
-      alert('Nie udało się zaimportować pliku. Spróbuj CSV albo pliku wyeksportowanego z tej zakładki.');
-    }
-  });
-  input.click();
+    ${account.creditCents ? `<details class="section-band"><summary>Skąd pochodzi nadpłata · ${formatCurrency(account.creditCents / 100)}</summary>
+      ${renderCreditSources(account.creditSources)}</details>` : ''}
+    ${renderFinanceInvoices(firm, today, account)}
+    <section class="section-band"><h2>Wpłaty</h2>
+      ${deposits.slice(0, 3).map(renderDeposit).join('') || '<p>Brak wpłat.</p>'}
+      ${deposits.length > 3 ? `<details><summary>Wcześniejsze wpłaty (${deposits.length - 3})</summary>
+        ${deposits.slice(3).map(renderDeposit).join('')}</details>` : ''}
+    </section>
+    <section class="section-band"><h2>Budżet reklamowy</h2>
+      <button type="button" class="finance-budget" data-action="view-budget" aria-label="Otwórz harmonogram budżetu reklamowego">
+        <span><b>Budżet</b>${budgetRows.map(([label, amount]) => `<span>${label}<strong>${formatCurrency(amount / 100)}</strong></span>`).join('')}</span>
+        <span><b>Pozostało</b>${budgetRows.map(([label, amount, spent]) => `<span>${label}<strong>${formatCurrency((amount - spent) / 100)}</strong></span>`).join('')}</span>
+      </button></section>
+    ${renderFinanceCompensation(firm, today)}
+    <details class="finance-add"><summary aria-label="Dodaj" title="Dodaj">${icon('plus')}</summary><div>
+      ${[['open-own-invoice','Faktura własna'],['issue-invoice','Faktura cudza'],['add-wallet-income','Wpłata'],['add-budget-schedule','Harmonogram budżetu reklamowego'],['edit-compensation-schedule','Harmonogram wynagrodzeń']].map(([action,label]) =>
+        `<button type="button" data-action="${action}">${label}</button>`).join('')}
+    </div></details>
+  </div>`;
 }
 
 function openFirmModal(firm = null) {
@@ -1823,9 +472,10 @@ function openFirmModal(firm = null) {
       expenses: firm?.expenses || [],
       invoices: firm?.invoices || [],
       history: firm?.history || [],
-      postTabs: firm ? (firm.postTabs || []) : undefined,
+      postTabs: firm?.postTabs || [],
       posts: firm?.posts || [],
       postReminderKeys: firm?.postReminderKeys || [],
+      deletedPostTabs: firm?.deletedPostTabs || {},
       domainReminderKeys: firm?.domainReminderKeys || [],
       compensationReminderKeys: firm?.compensationReminderKeys || [],
       createdAt: firm?.createdAt || now,
@@ -1844,8 +494,6 @@ function openFirmModal(firm = null) {
     state.ui.selectedFirmId = firmId;
     if (state.ui.activeTab === 'firms') {
       state.ui.selectedMonth = '__all__';
-      state.ui.activePostTabId = null;
-      state.ui.postSearch = '';
       closeModal();
       await persistAndFlush();
       return navigateTo('budget', firmId);
@@ -1873,7 +521,7 @@ function openFirmModal(firm = null) {
 function openBudgetModal(firm, periodStart = '') {
   const year = budgetYear ?? Number(warsawDateKey().slice(0, 4));
   const schedule = firm.budgetSchedules[year];
-  const period = periodStart ? getBudgetPeriods(year, schedule).find(({ startDate }) => startDate === periodStart) : null;
+  const period = periodStart ? getBudgetPlan(firm, year).periods.find(({ startDate }) => startDate === periodStart) : null;
   if (periodStart && !period) return;
   const amountCents = period?.amountCents ?? schedule?.amountCents;
   const title = period ? 'Zmień kwotę okresu' : schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram';
@@ -1882,7 +530,7 @@ function openBudgetModal(firm, periodStart = '') {
       <p class="form-hint">${period ? budgetPeriodLabel(period) : `Rok ${year}`}</p>
       ${period ? '' : labeledInput({
         name: 'frequency', label: 'Częstotliwość', type: 'select',
-        value: schedule?.frequency || 'monthly', options: BUDGET_FREQUENCY_OPTIONS,
+        value: schedule?.frequency || 'monthly', options: BUDGET_FREQUENCY_OPTIONS.filter(({ value }) => ['monthly', 'quarterly', 'annual', schedule?.frequency].includes(value)),
       })}
       <label class="field">
         <span>Kwota za okres (PLN)</span>
@@ -1907,7 +555,9 @@ function openBudgetModal(firm, periodStart = '') {
       return;
     }
 
-    if (period) {
+    if (period && !schedule) {
+      firm.months.find((entry) => entry.month === period.startDate.slice(0, 7)).budget = amount / 100;
+    } else if (period) {
       if (amount === schedule.amountCents) delete schedule.overrides[period.startDate];
       else schedule.overrides[period.startDate] = amount;
     } else {
@@ -1935,67 +585,7 @@ function openBudgetModal(firm, periodStart = '') {
     persist();
     closeModal();
     render();
-    const button = period ? `[data-action="edit-budget-period"][data-start="${period.startDate}"]` : '[data-action="edit-budget-schedule"]';
-    root.querySelector(button)?.focus();
-  });
-}
-
-function openBalanceEntryModal(existing = null, defaultDirection = 'plus') {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const direction = existing ? (Number(existing.amount || 0) < 0 ? 'minus' : 'plus') : defaultDirection;
-
-  openModal(
-    existing ? 'Edytuj saldo' : (direction === 'minus' ? 'Odejmij z salda' : 'Dodaj do salda'),
-    `
-      <form id="balanceForm" class="form-grid">
-        ${labeledInput({ name: 'date', label: 'Data', type: 'date', value: existing?.date || new Date().toISOString().slice(0, 10), required: true })}
-        ${labeledInput({
-          name: 'direction',
-          label: 'Typ zmiany',
-          type: 'select',
-          value: direction,
-          options: [
-            { value: 'plus', label: 'Dodaj do salda' },
-            { value: 'minus', label: 'Odejmij z salda' },
-          ],
-        })}
-        ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: Math.abs(existing?.amount ?? ''), min: '0', required: true })}
-        <div class="field field-span-2">
-          <span>Opis</span>
-          <input type="text" name="description" value="${escapeHtml(existing?.description || '')}" placeholder="Np. wplata klienta, korekta, zwrot" required />
-        </div>
-        ${modalActions(existing ? 'Zapisz zmiane' : 'Dodaj zmiane')}
-      </form>
-    `
-  );
-
-  const form = document.getElementById('balanceForm');
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const sign = String(data.get('direction')) === 'minus' ? -1 : 1;
-    const entry = {
-      id: existing?.id || uid(),
-      date: String(data.get('date')),
-      amount: roundCurrency(Number(data.get('amount') || 0) * sign),
-      description: String(data.get('description') || '').trim(),
-      createdAt: existing?.createdAt || new Date().toISOString(),
-    };
-    firm.balanceEntries = [...firm.balanceEntries.filter((item) => item.id !== entry.id), entry]
-      .sort((a, b) => a.date.localeCompare(b.date));
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'wallet',
-      action: existing ? 'edit' : 'create',
-      title: existing ? 'Zmieniono korektę rozrachunku' : 'Dodano korektę rozrachunku',
-      amount: entry.amount,
-      meta: { period: monthLabel(monthFromDate(entry.date)) },
-    });
-    persistAndFlush().finally(() => {
-      closeModal();
-      render();
-    });
+    openBudgetList(getSelectedFirm(state));
   });
 }
 
@@ -2066,74 +656,105 @@ function openCompensationEntryModal(existing = null) {
 function openCompensationScheduleModal(firm) {
   const today = warsawDateKey();
   const currentTerms = firm.compensationSchedule.at(-1);
-  const legacySettings = normalizeCompensationReminder(firm.compensationReminder);
-  const earliest = currentTerms ? earliestCompensationChangeDate(firm, today) : '';
-  const startDate = currentTerms
-    ? getCompensationPayments(firm, earliest, 1).find((payment) => payment.dueDate >= earliest)?.dueDate || earliest
-    : (legacySettings.enabled && legacySettings.startDate) || today;
-
-  openModal(
-    currentTerms ? 'Zmień harmonogram wynagrodzeń' : 'Ustaw harmonogram wynagrodzeń',
-    `
-      <form id="compensationScheduleForm" class="form-grid">
-        ${labeledInput({
-          name: 'frequency', label: 'Częstotliwość', type: 'select', required: true,
-          value: currentTerms?.frequency || legacySettings.frequency,
-          options: COMPENSATION_FREQUENCY_OPTIONS,
-        })}
-        ${labeledInput({
-          name: 'amount', label: 'Kwota za okres (PLN)', type: 'number', min: '0.01', step: '0.01', required: true,
-          value: currentTerms ? currentTerms.amountCents / 100 : '',
-        })}
-        <label class="field field-span-2">
-          <span>${currentTerms ? 'Pierwszy termin na nowych warunkach' : 'Pierwszy termin płatności'}</span>
-          <input type="date" name="startDate" value="${startDate}" ${earliest ? `min="${earliest}"` : ''} max="9999-12-31" required />
-        </label>
-        <p class="form-help field-span-2">${currentTerms
-          ? 'Nowe warunki zastąpią terminy od wybranej daty. Najwcześniejszą datę wyznaczają rozpoczęte i ręcznie zmienione płatności.'
-          : 'Terminy są naliczane od wybranej daty. Zaległe płatności trafią do poniedziałkowego podsumowania.'}</p>
-        ${!currentTerms && firm.compensationEntries.length ? '<p class="form-help field-span-2" id="compensationImportPreview" aria-live="polite"></p>' : ''}
-        ${modalActions('Zapisz harmonogram')}
-      </form>
-    `
-  );
-
+  const frequencies = COMPENSATION_FREQUENCY_OPTIONS.filter(({ value }) => ['weekly', 'monthly', 'quarterly', 'annual'].includes(value));
+  const recentFrequency = currentTerms?.frequency || firm.compensationReminder?.frequency;
+  const month = today.slice(0, 7);
+  const year = today.slice(0, 4);
+  const quarter = Math.ceil(Number(month.slice(5)) / 3);
+  openModal('Dodaj harmonogram wynagrodzeń', `
+    <form id="compensationScheduleForm" class="form-grid">
+      ${labeledInput({ name: 'frequency', label: 'Częstotliwość', type: 'select', required: true,
+        value: frequencies.some((f) => f.value === recentFrequency) ? recentFrequency : 'monthly', options: frequencies })}
+      ${labeledInput({ name: 'amount', label: 'Kwota za okres (PLN)', type: 'number', min: '0.01', step: '0.01', required: true,
+        value: currentTerms ? currentTerms.amountCents / 100 : '' })}
+      <div id="compensationRange" class="field-span-2 form-grid"></div>
+      <p class="form-help field-span-2" id="compensationPreview" aria-live="polite"></p>
+      ${modalActions('Zapisz harmonogram')}
+    </form>`);
   const form = document.getElementById('compensationScheduleForm');
-  const preview = document.getElementById('compensationImportPreview');
+  const range = form.querySelector('#compensationRange');
+  const preview = form.querySelector('#compensationPreview');
+  function periodField(name, label, frequency) {
+    if (frequency === 'quarterly') return `<fieldset class="field"><legend>${label}</legend>
+      <label>Rok <input name="${name}Year" type="number" value="${year}" min="1000" max="9998" required></label>
+      <label>Kwartał <select name="${name}Quarter">${['I', 'II', 'III', 'IV'].map((q, i) =>
+        `<option value="${i+1}" ${quarter === i+1 ? 'selected' : ''}>${q}</option>`).join('')}</select></label></fieldset>`;
+    const week = frequency === 'weekly';
+    return labeledInput({ name, label, type: week ? 'week' : 'month', required: true,
+      value: week ? compensationWeekKey(today) : month, placeholder: week ? 'RRRR-W01' : 'RRRR-MM' });
+  }
+  function showFields() {
+    const frequency = form.elements.frequency.value;
+    if (frequency === 'annual') {
+      range.innerHTML = labeledInput({ name: 'yearMode', label: 'Okres roczny', type: 'select',
+        options: [{ value: 'calendar', label: 'Rok kalendarzowy (styczeń–grudzień)' }, { value: 'rolling', label: '12 kolejnych miesięcy' }] })
+        + '<div id="annualPeriod"></div>';
+      showAnnualField();
+    } else {
+      const unit = { weekly: 'tydzień', monthly: 'miesiąc', quarterly: 'kwartał' }[frequency];
+      range.innerHTML = periodField('first', 'Pierwszy ' + unit, frequency) + periodField('last', 'Ostatni ' + unit, frequency);
+    }
+  }
+  function showAnnualField() {
+    range.querySelector('#annualPeriod').innerHTML = form.elements.yearMode.value === 'calendar'
+      ? labeledInput({ name: 'year', label: 'Rok kalendarzowy', type: 'number', step: '1', min: '1000', value: year, required: true })
+      : periodField('first', 'Miesiąc początkowy', 'monthly');
+  }
   function readTerms() {
     const data = new FormData(form);
-    return {
-      startDate: String(data.get('startDate')),
-      frequency: String(data.get('frequency')),
-      amountCents: compensationAmountCents(data.get('amount')),
-    };
+    const frequency = data.get('frequency');
+    const key = (name) => frequency === 'quarterly'
+      ? data.get(name + 'Year') + '-Q' + data.get(name + 'Quarter') : data.get(name);
+    const first = data.get('yearMode') === 'calendar' ? data.get('year') + '-01' : key('first');
+    const dates = compensationPeriodRange(frequency, first, frequency === 'annual' ? first : key('last'));
+    return dates && { ...dates, frequency, amountCents: compensationAmountCents(data.get('amount')) };
   }
-  if (preview) {
-    const updatePreview = () => {
-      const terms = readTerms();
+  function updatePreview() {
+    const terms = readTerms();
+    if (!terms) {
+      preview.textContent = 'Wybierz prawidłowy zakres. Ostatni okres może być taki sam jak pierwszy lub późniejszy.';
+      return;
+    }
+    preview.textContent = `Od ${formatDate(terms.startDate)} do ${formatDate(terms.endDate)}. Wynagrodzenie jest należne pierwszego dnia każdego okresu.`;
+    if (!currentTerms && firm.compensationEntries.length) {
       const candidate = { ...firm, compensationSchedule: [{ ...terms, amountCents: terms.amountCents || 0 }] };
       const matched = Object.keys(matchLegacyCompensationEntries(candidate, today)).length;
-      preview.textContent = `Wpisy do oznaczenia jako opłacone: ${matched}. Pozostałe wpisy ręczne: ${firm.compensationEntries.length - matched}.`;
-    };
-    form.addEventListener('change', updatePreview);
-    updatePreview();
+      preview.textContent += ` Wpisy do powiązania z harmonogramem: ${matched}. Pozostałe wpisy ręczne: ${firm.compensationEntries.length - matched}.`;
+    }
   }
+  showFields();
+  updatePreview();
+  form.addEventListener('change', (event) => {
+    if (event.target.name === 'frequency') showFields();
+    if (event.target.name === 'yearMode') showAnnualField();
+    updatePreview();
+  });
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const terms = readTerms();
+    if (!terms) { updatePreview(); return; }
     if (!(terms.amountCents > 0)) {
       window.alert('Podaj kwotę większą od 0, z dokładnością do grosza.');
       return;
     }
-    firm.compensationSchedule = changeCompensationSchedule(firm, terms);
-    if (!currentTerms) firm.compensationPayments = matchLegacyCompensationEntries(firm, today);
+    const alreadyScheduled = new Set(getCompensationPayments(firm, terms.endDate).map((payment) => payment.dueDate));
+    const newPayments = getCompensationPayments({ compensationSchedule: [terms] }, terms.endDate);
+    if (newPayments.some((payment) => alreadyScheduled.has(payment.dueDate))) {
+      window.alert('Płatność w tym terminie już istnieje. Jej kwotę możesz zmienić na liście wynagrodzeń.');
+      return;
+    }
+    firm.compensationSchedule = [...firm.compensationSchedule, terms].sort((a, b) => a.startDate.localeCompare(b.startDate));
+    if (!currentTerms) {
+      const matched = matchLegacyCompensationEntries(firm, today);
+      for (const [date, entry] of Object.entries(matched)) firm.compensationPayments[date] = { ...entry, paid: false };
+    }
     firm.updatedAt = new Date().toISOString();
     appendFirmHistory(firm, {
       area: 'compensation',
       action: 'schedule',
-      title: currentTerms ? 'Zmieniono harmonogram wynagrodzeń' : 'Ustawiono harmonogram wynagrodzeń',
+      title: 'Dodano harmonogram wynagrodzeń',
       amount: terms.amountCents / 100,
-      meta: { frequency: compensationFrequencyLabel(terms.frequency), startDate: terms.startDate },
+      meta: { frequency: compensationFrequencyLabel(terms.frequency), startDate: terms.startDate, endDate: terms.endDate },
     });
     persist();
     closeModal();
@@ -2156,6 +777,7 @@ function saveCompensationPayment(firm, payment, changes, title) {
 }
 
 function openCompensationPaymentModal(firm, payment) {
+  const schedule = firm.compensationSchedule.find((terms) => terms.startDate === payment.scheduleStart);
   openModal(
     `Edytuj kwotę · ${formatDate(payment.dueDate)}`,
     `
@@ -2164,7 +786,10 @@ function openCompensationPaymentModal(firm, payment) {
           name: 'amount', label: 'Kwota (PLN)', type: 'number', min: '0', step: '0.01', required: true,
           value: payment.amountCents / 100,
         })}
-        <p class="form-help field-span-2">Stawka z harmonogramu: ${formatCurrency(payment.defaultAmountCents / 100)}. Zmiana dotyczy tej płatności.</p>
+        ${schedule?.endDate ? labeledInput({ name: 'scope', label: 'Zastosuj stawkę do', type: 'select',
+          options: [{ value: 'single', label: 'Tego terminu' },
+            { value: 'schedule', label: 'Całego harmonogramu (' + budgetPeriodLabel(schedule) + ')' }] }) : ''}
+        <p class="form-help field-span-2">Stawka z harmonogramu: ${formatCurrency(payment.defaultAmountCents / 100)}.</p>
         ${modalActions('Zapisz kwotę')}
       </form>
     `
@@ -2174,7 +799,17 @@ function openCompensationPaymentModal(firm, payment) {
     event.preventDefault();
     const amountCents = compensationAmountCents(new FormData(form).get('amount'));
     if (amountCents === null) return;
-    if (amountCents !== payment.amountCents) {
+    if (form.elements.scope?.value === 'schedule' && schedule?.endDate) {
+      schedule.amountCents = amountCents;
+      for (const { dueDate } of getCompensationPayments({ compensationSchedule: [schedule] }, schedule.endDate)) {
+        const override = firm.compensationPayments[dueDate];
+        if (override) override.amountCents = null;
+      }
+      firm.updatedAt = new Date().toISOString();
+      appendFirmHistory(firm, { area: 'compensation', action: 'edit-schedule', title: 'Zmieniono stawkę za cały harmonogram',
+        amount: amountCents / 100, meta: { startDate: schedule.startDate, endDate: schedule.endDate } });
+      persist();
+    } else if (amountCents !== payment.amountCents) {
       saveCompensationPayment(firm, payment, {
         amountCents: amountCents === payment.defaultAmountCents ? null : amountCents,
       }, 'Zmieniono kwotę płatności');
@@ -2189,85 +824,117 @@ function findCompensationPayment(firm, date) {
   return payment?.dueDate === date ? payment : null;
 }
 
-function openWalletIncomeModal(existing) {
-  existing = existing || null;
-  var firm = getSelectedFirm(state);
-  if (!firm) return;
-  var monthOpts = [{ value: '', label: '-- Wybierz okres --' }];
-  var months = [...(firm.months || [])].sort(function(a, b) { return b.month.localeCompare(a.month); });
-  for (var i = 0; i < months.length; i++) {
-    monthOpts.push({ value: months[i].month, label: monthLabel(months[i].month) });
+function saveDeposits(firm, walletEntries, history) {
+  const stored = loadState();
+  const latest = stored.firms.find((item) => item.id === firm.id);
+  if (!latest || latest.updatedAt !== firm.updatedAt) {
+    window.alert('Dane firmy zmieniły się. Sprawdź aktualne wpłaty i ponów zmianę.');
+    window.location.reload();
+    return false;
   }
-  var defaultPeriod = existing ? (existing.period || existing.date.slice(0, 7)) : (state.ui.selectedMonth || new Date().toISOString().slice(0, 7));
-  var hasValidPeriod = monthOpts.some(function(o) { return o.value === defaultPeriod; });
-  var periodVal = hasValidPeriod ? defaultPeriod : '';
+  const updatedFirm = { ...latest, walletEntries, updatedAt: new Date().toISOString() };
+  appendFirmHistory(updatedFirm, history);
+  try {
+    state = persistState({ ...stored, ui: state.ui, firms: stored.firms.map((f) => f.id === firm.id ? updatedFirm : f) });
+    return true;
+  } catch {
+    window.alert('Nie udało się zapisać zmiany wpłat. Spróbuj ponownie.');
+    return false;
+  }
+}
 
-  var formContent = (function() {
-    var dateVal = existing ? existing.date : new Date().toISOString().slice(0, 10);
-    var titleVal = existing ? existing.title : '';
-    var amountVal = existing ? existing.amount : '';
-    return labeledInput({ name: 'date', label: 'Data', type: 'date', value: dateVal, required: true })
-      + labeledInput({ name: 'title', label: 'Opis', value: titleVal, placeholder: 'Np. Wplata klienta za dwa miesiace', required: true })
-      + labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: amountVal, min: '0', required: true })
-      + labeledInput({ name: 'period', label: 'Okres rozliczeniowy', type: 'select', value: periodVal, options: monthOpts })
-      + modalActions(existing ? 'Zapisz wplate' : 'Dodaj wplate');
-  })();
-
-  openModal(existing ? 'Edytuj wplate klienta' : 'Dodaj wplate klienta', '<form id="walletIncomeForm" class="form-grid">' + formContent + '</form>');
-
-  var form = document.getElementById('walletIncomeForm');
-  form.addEventListener('submit', function(event) {
+function openWalletIncomeModal(entry = null) {
+  const firm = getSelectedFirm(state);
+  const date = entry?.date || warsawDateKey();
+  const editing = entry ? depositEditContext(firm, entry) : null;
+  const account = editing?.account ?? receivables(firm, date);
+  const selected = new Set(editing?.selectedKeys);
+  const money = (cents) => formatCurrency(cents / 100);
+  openModal(entry ? 'Edytuj wpłatę z ' + formatDate(date) : 'Dodaj wpłatę', `<form id="walletIncomeForm" class="form-grid form-grid--single">
+    ${labeledInput({ name: 'amount', label: 'Kwota wpłaty (PLN)', type: 'number', required: true,
+      value: entry ? String(entry.amount) : (account.creditCents ? '0' : ''), min: (entry || account.creditCents) ? '0' : '0.01', step: '0.01' })}
+    ${account.creditCents ? `<label class="checkbox-opt"><input name="useCredit" type="checkbox" ${editing?.useCredit ? 'checked' : ''}>
+      <span>Wykorzystaj dostępną nadpłatę (${money(account.creditCents)})</span></label>` : ''}
+    <fieldset class="deposit-items" hidden><legend>Pozycje do opłacenia</legend>
+      ${account.outstanding.map((item) => `<label class="deposit-item">
+        <input type="checkbox" name="item" value="${escapeHtml(item.key)}" ${selected.has(item.key) ? 'checked' : ''}>
+        <span><strong>${escapeHtml(item.label)}</strong><small>${formatDate(item.date)}${item.remainingCents < item.amountCents ? ' · częściowo opłacona' : ''}</small></span>
+        <b>${money(item.remainingCents)}</b></label>`).join('') || '<p>Brak pozycji do opłacenia.</p>'}
+    </fieldset>
+    <div class="deposit-summary" aria-live="polite"></div>
+    ${modalActions(entry ? 'Zapisz zmiany' : 'Zapisz wpłatę')}</form>`, { wide: true });
+  const form = document.getElementById('walletIncomeForm');
+  function readPlan() {
+    const data = new FormData(form);
+    const amountCents = compensationAmountCents(data.get('amount')) ?? 0;
+    const selectedKeys = data.getAll('item');
+    const useCredit = data.has('useCredit');
+    return { ...planDeposit(account, new Set(selectedKeys), amountCents, useCredit), amountCents, selectedKeys, useCredit };
+  }
+  function update() {
+    const { amountCents, selectedCents, differenceCents, allocations, creditUses } = readPlan();
+    const usedCents = creditUses.reduce((sum, use) => sum + use.amountCents, 0);
+    const result = differenceCents < 0 ? 'Zostało do opłacenia' : differenceCents > 0 ? 'Nadpłata' : 'Pozostało';
+    form.querySelector('.deposit-items').hidden = !entry && !amountCents && !form.elements.useCredit?.checked;
+    form.querySelector('.deposit-summary').innerHTML = `
+      <div class="finance-line"><span>Kwota wpłacona</span><strong>${money(amountCents)}</strong></div>
+      <div class="finance-line"><span>Suma wybranych kosztów</span><strong>${money(selectedCents)}</strong></div>
+      ${account.creditCents ? renderCreditSources(account.creditSources, form.elements.useCredit?.checked ? creditUses : null) : ''}
+      ${form.elements.useCredit?.checked ? `<div class="finance-line"><span>Wykorzystanie wcześniejszej nadpłaty</span><strong>${money(usedCents)}</strong></div>` : ''}
+      <div class="finance-line"><strong>${result}</strong><strong>${money(Math.abs(differenceCents))}</strong></div>`;
+    form.querySelector('[type="submit"]').disabled = !entry && !amountCents && !allocations.length;
+  }
+  form.addEventListener('input', update);
+  update();
+  form.addEventListener('submit', (event) => {
     event.preventDefault();
-    var data = new FormData(form);
-    var periodRaw = String(data.get('period') || '');
-    var dateVal = String(data.get('date'));
-    var entry = {
-      id: existing ? existing.id : uid(),
-      type: 'income',
-      date: dateVal,
-      title: String(data.get('title') || '').trim(),
-      amount: roundCurrency(data.get('amount')),
+    const { amountCents, allocations, creditUses, selectedKeys, useCredit } = readPlan();
+    if ((!entry && !amountCents && !allocations.length) || !form.isConnected) return;
+    const amount = amountCents / 100;
+    const updatedAt = new Date().toISOString();
+    const changes = { amount, allocations, creditUses, selectedKeys, useCredit };
+    const walletEntries = entry ? correctDeposit(firm, entry, changes) : [...firm.walletEntries, {
+      id: uid(), type: 'income', title: amount ? 'Wpłata klienta' : 'Rozliczenie nadpłaty', date,
+      period: date.slice(0, 7), ...changes, createdAt: updatedAt,
+    }];
+    const saved = saveDeposits(firm, walletEntries, { area: 'wallet', action: entry ? 'edit' : 'create',
+      title: entry ? 'Skorygowano wpłatę klienta' : (amount ? 'Dodano wpłatę klienta' : 'Rozliczono nadpłatę'),
+      amount, meta: { pozycje: allocations.map((item) => item.label + ' · ' + money(item.amountCents)).join(', ') } });
+    if (!saved) return;
+    closeModal();
+    render();
+  });
+}
 
-      period: periodRaw || dateVal.slice(0, 7),
-      createdAt: existing ? existing.createdAt : new Date().toISOString(),
-    };
-    firm.walletEntries = [
-      ...(firm.walletEntries || []).filter(function(e) { return e.id !== entry.id; }),
-      entry,
-    ].sort(function(a, b) { return (a.date || '').localeCompare(b.date || ''); });
+function openBudgetList(firm) {
+  openModal('Budżet reklamowy', renderBudgetPage(firm), { wide: true });
+}
+
+function openYearAmount(firm, year) {
+  openModal('Stawka za wszystkie okresy w ' + year, `<form id="yearAmountForm" class="form-grid">
+    ${labeledInput({ name: 'amount', label: 'Kwota za okres (PLN)', type: 'number', min: '0', step: '0.01', required: true })}
+    ${modalActions('Zapisz')}</form>`);
+  const form = document.getElementById('yearAmountForm');
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const amountCents = compensationAmountCents(form.elements.amount.value);
+    if (amountCents === null) return;
+    for (const payment of getCompensationPayments(firm, year + '-12-31')) {
+      if (payment.dueDate.startsWith(year)) firm.compensationPayments[payment.dueDate] = {
+        ...firm.compensationPayments[payment.dueDate], amountCents,
+      };
+    }
     firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'wallet',
-      action: existing ? 'edit' : 'create',
-      title: existing ? 'Zmieniono wpłatę klienta' : 'Dodano wpłatę klienta',
-      amount: entry.amount,
-      meta: { period: monthLabel(entry.period) },
-    });
-    persistAndFlush().finally(function() {
-      closeModal();
-      render();
-    });
+    appendFirmHistory(firm, { area: 'compensation', title: 'Zmieniono stawkę za okresy w ' + year, amount: amountCents / 100 });
+    persist();
+    closeModal();
+    render();
   });
 }
 
 // --- Event Handling ---
 async function handleClick(event) {
-  if (event.target instanceof HTMLElement && event.target.classList.contains('modal-overlay')) {
-    closeModal();
-    return;
-  }
-
-  const sectionLink = event.target.closest('[data-panel-section]');
-  const pendingPost = postTitleSaves.get(state.ui.selectedFirmId);
-  if (sectionLink && pendingPost && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey) {
-    event.preventDefault();
-    try {
-      await pendingPost;
-    } finally {
-      window.location.assign(sectionLink.href);
-    }
-    return;
-  }
+  if (event.target.classList.contains('modal-overlay')) return;
 
   const target = event.target.closest('[data-action]');
   if (!target) return;
@@ -2275,6 +942,17 @@ async function handleClick(event) {
   const { action } = target.dataset;
   const firm = getSelectedFirm(state);
 
+  if (target.closest('.finance-add')) target.closest('.finance-add').open = false;
+  if (action === 'view-budget') {
+    budgetYear = Number(warsawDateKey().slice(0, 4));
+    return openBudgetList(firm);
+  }
+  if (action === 'add-budget-schedule') {
+    budgetYear = Number(warsawDateKey().slice(0, 4));
+    while (firm.budgetSchedules[budgetYear]) budgetYear++;
+    return openBudgetModal(firm);
+  }
+  if (action === 'compensation-year-amount') return openYearAmount(firm, target.dataset.year);
   if (action === 'logout') {
     logout();
     return window.location.replace(LOGIN_PATH);
@@ -2284,32 +962,11 @@ async function handleClick(event) {
   if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, target.dataset.start);
   if (action === 'add-firm') return openFirmModal();
   if (action === 'edit-firm') return openFirmModal(firm);
-  if (action === 'edit-firm-from-list') {
-    const found = state.firms.find((item) => item.id === target.dataset.id);
-    if (found) return openFirmModal(found);
-    return;
-  }
-  if (action === 'delete-firm-from-list') {
-    const found = state.firms.find((item) => item.id === target.dataset.id);
-    if (!found) return;
-    if (!window.confirm(`Usunac firme "${found.name}" razem z miesiacami, saldem, wydatkami i fakturami?`)) return;
-    state.firms = state.firms.filter((item) => item.id !== found.id);
-    persist();
-    return render();
-  }
-  if (action === 'add-balance-plus') return openBalanceEntryModal(null, 'plus');
-  if (action === 'add-balance-minus') return openBalanceEntryModal(null, 'minus');
-  if (action === 'edit-balance') return openBalanceEntryModal(findBalanceEntry(target.dataset.id));
   if (action === 'edit-compensation-schedule' && firm) return openCompensationScheduleModal(firm);
   if (action === 'edit-compensation-payment' && firm) {
     const payment = findCompensationPayment(firm, target.dataset.date);
     if (payment) openCompensationPaymentModal(firm, payment);
     return;
-  }
-  if (action === 'show-more-compensation') {
-    compensationUpcomingCount += 3;
-    render();
-    return root.querySelector('[data-action="show-more-compensation"]')?.focus();
   }
   if (action === 'edit-compensation') return openCompensationEntryModal(findCompensationEntry(target.dataset.id));
   if (action === 'delete-compensation') {
@@ -2327,139 +984,29 @@ async function handleClick(event) {
     persist();
     return render();
   }
-  if (action === 'delete-balance') {
-    if (!firm || !window.confirm('Usunac te zmiane salda?')) return;
-    const removed = firm.balanceEntries.find((item) => item.id === target.dataset.id);
-    firm.balanceEntries = firm.balanceEntries.filter((item) => item.id !== target.dataset.id);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'wallet',
-      action: 'delete',
-      title: 'Usunięto korektę rozrachunku',
-      amount: removed?.amount || 0,
-      meta: { period: removed?.date ? monthLabel(monthFromDate(removed.date)) : '' },
-    });
-    await persistAndFlush();
-    return render();
-  }
-  if (action === 'add-wallet-expense') {
-    navigateTo('balance', firm.id);
+  if (action === 'edit-wallet-income') {
+    const entry = firm?.walletEntries[Number(target.dataset.index)];
+    if (entry && isClientDeposit(entry)) openWalletIncomeModal(entry);
     return;
   }
   if (action === 'add-wallet-income') {
-    openWalletIncomeModal(null);
+    openWalletIncomeModal();
     return;
   }
   if (action === 'delete-wallet-entry') {
-    if (!firm || !window.confirm('Usunac ten wpis portfela?')) return;
-    const removed = (firm.walletEntries || []).find(function(item) { return item.id === target.dataset.id; });
-    firm.walletEntries = (firm.walletEntries || []).filter(function(item) { return item.id !== target.dataset.id; });
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'wallet',
-      action: 'delete',
-      title: 'Usunięto wpłatę klienta',
-      amount: removed?.amount || 0,
-      meta: { period: removed?.period ? monthLabel(removed.period) : '' },
+    const entry = firm?.walletEntries[Number(target.dataset.index)];
+    if (!entry || !isClientDeposit(entry)) return;
+    const label = entry.amount ? `wpłatę ${formatCurrency(entry.amount)}` : 'rozliczenie nadpłaty';
+    if (!window.confirm(`Usunąć ${label} z ${formatDate(entry.date)} i przeliczyć saldo firmy?`)) return;
+    const saved = saveDeposits(firm, removeDeposit(firm, entry), {
+      area: 'wallet', action: 'delete', title: 'Usunięto ' + label + ' z ' + formatDate(entry.date), amount: entry.amount,
     });
-    await persistAndFlush();
-    return render();
-  }
-  if (action === 'issue-invoice') {
-    navigateTo('invoices', firm.id);
+    if (!saved) return;
+    render();
+    await flushSync();
     return;
   }
-  if (action === 'select-post-tab') {
-    state.ui.activePostTabId = target.dataset.id;
-    persist();
-    return render();
-  }
-  if (action === 'post-year') {
-    postYear = Number(target.dataset.year);
-    return render();
-  }
-  if (action === 'add-post-tab') return openPostTabModal();
-  if (action === 'edit-post-tab') return openPostTabModal(findPostTab(target.dataset.id));
-  if (action === 'edit-post') return openPostModal(findPost(target.dataset.id));
-  if (action === 'preview-post') return openPostPreview(findPost(target.dataset.id));
-  if (action === 'copy-post-preview-field') {
-    const post = findPost(target.dataset.id);
-    if (!post) return;
-    const text = target.dataset.copyField === 'title' ? post.title : post.content;
-    try {
-      await copyTextToClipboard(text || '');
-      const original = target.innerHTML;
-      target.classList.add('is-copied');
-      target.innerHTML = `${icon('check')}Skopiowano`;
-      setTimeout(() => {
-        if (target.isConnected) {
-          target.innerHTML = original;
-          target.classList.remove('is-copied');
-        }
-      }, 1200);
-    } catch (_) {
-      alert('Nie udało się skopiować tekstu.');
-    }
-    return;
-  }
-  if (action === 'copy-import-report') {
-    try {
-      await copyTextToClipboard(target.dataset.report || '');
-      const original = target.innerHTML;
-      target.classList.add('is-copied');
-      target.innerHTML = `${icon('check')}Skopiowano`;
-      setTimeout(() => {
-        if (target.isConnected) {
-          target.innerHTML = original;
-          target.classList.remove('is-copied');
-        }
-      }, 1200);
-    } catch (_) {
-      alert('Nie udało się skopiować raportu.');
-    }
-    return;
-  }
-  if (action === 'mark-post-created') {
-    const post = findPost(target.dataset.id);
-    if (!firm || !post) return;
-    if (post.status === 'published' || post.isCreated) return;
-    post.isCreated = true;
-    post.updatedAt = new Date().toISOString();
-    firm.updatedAt = post.updatedAt;
-    await tryPostCloudWrite(firm, () => savePostDoc(firm, post), 'Oznaczenie wpisu jako utworzony');
-    persistAndFlush();
-    return render();
-  }
-  if (action === 'publish-post') {
-    const post = findPost(target.dataset.id);
-    if (!firm || !post) return;
-    if (post.status === 'published') return;
-    post.status = 'published';
-    post.isCreated = false;
-    post.publishDate = todayKey();
-    post.updatedAt = new Date().toISOString();
-    firm.updatedAt = post.updatedAt;
-    await tryPostCloudWrite(firm, () => savePostDoc(firm, post), 'Publikacja wpisu');
-    persistAndFlush();
-    return render();
-  }
-  if (action === 'delete-post') {
-    if (!firm || !confirm('Usunac ten wpis?')) return;
-    await tryPostCloudWrite(firm, () => deletePostDoc(firm, target.dataset.id), 'Usuwanie wpisu');
-    firm.posts = (firm.posts || []).filter((post) => post.id !== target.dataset.id);
-    firm.updatedAt = new Date().toISOString();
-    persistAndFlush();
-    return render();
-  }
-  if (action === 'export-posts-csv' || action === 'export-posts-excel') {
-    await postTitleSaves.get(firm?.id);
-    if (firm?.id !== getSelectedFirm(state)?.id) return;
-    return action === 'export-posts-csv' ? exportPostsCsv() : exportPostsExcel();
-  }
-  if (action === 'import-posts') {
-    void importPostsFile();
-    return;
-  }
+  if (firm) return handleInvoiceClick(event);
 }
 
 // --- Render ---
@@ -2468,10 +1015,9 @@ function render() {
     const firm = getSelectedFirm(state);
     if (!firm && state.ui.activeTab !== 'firms') return window.location.replace(PANEL_HOME_PATH);
 
+    bindFinanceInvoices(state, { onSave: (next) => { state = next; }, render });
     root.innerHTML = firm ? renderFirmDetail() : renderFirmList(state);
-    updateTopbar(state, state.ui.activeTab, {
-      beforeSectionChange: () => postTitleSaves.get(firm?.id),
-    });
+    updateTopbar(state, state.ui.activeTab);
     setPanelTitle(state.ui.activeTab, firm);
     rememberContext(state);
   } catch (e) {
@@ -2499,36 +1045,15 @@ document.body.addEventListener('change', async (event) => {
   const yearPicker = event.target.closest('[data-action="select-budget-year"]');
   if (yearPicker && yearPicker.selectedOptions.length) {
     budgetYear = Number(yearPicker.value);
-    render();
-    root.querySelector('[data-action="select-budget-year"]')?.focus();
-    return;
-  }
-  const paymentControl = event.target.closest('[data-compensation-paid]');
-  if (paymentControl) {
-    const firm = getSelectedFirm(state);
-    const payment = firm && findCompensationPayment(firm, paymentControl.dataset.compensationPaid);
-    if (!payment || payment.paid === paymentControl.checked) return;
-    const paid = paymentControl.checked;
-    saveCompensationPayment(firm, payment, { paid }, paid ? 'Oznaczono płatność jako opłaconą' : 'Cofnięto oznaczenie płatności');
-    render();
-    root.querySelector(`[data-compensation-paid="${payment.dueDate}"]`)?.focus();
-    return;
-  }
-  const dateField = event.target.closest('#irregularPosts input[type="date"]');
-  if (dateField) {
-    const firm = getSelectedFirm(state);
-    if (firm) queueIrregularPostSave(dateField.closest('.irregular-post-row'), firm.id);
+    openBudgetList(getSelectedFirm(state));
+    modalRoot.querySelector('[data-action="select-budget-year"]')?.focus();
     return;
   }
   const firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
   if (firmTarget) {
     const firmId = firmTarget.value;
     if (!state.firms.some((item) => item.id === firmId)) return;
-    try {
-      await postTitleSaves.get(state.ui.selectedFirmId);
-    } finally {
-      navigateTo(state.ui.activeTab, firmId);
-    }
+    navigateTo(state.ui.activeTab, firmId);
     return;
   }
 
@@ -2543,19 +1068,5 @@ document.body.addEventListener('change', async (event) => {
   render();
 });
 
-document.body.addEventListener('focusout', (event) => {
-  const input = event.target.closest('#postSchedule input, #irregularPosts input');
-  const firm = getSelectedFirm(state);
-  if (!input || !firm) return;
-  const row = input.closest('.irregular-post-row');
-  if (row) queueIrregularPostSave(row, firm.id);
-  else queuePostTitleSave(input, input.closest('#postSchedule'), firm);
-});
-
-document.body.addEventListener('keydown', (event) => {
-  if (event.key !== 'Enter' || event.isComposing || !event.target.matches('#postSchedule input, #irregularPosts input[type="text"]')) return;
-  event.preventDefault();
-  event.target.blur();
-});
-
 render();
+if (getSelectedFirm(state)) restoreInvoicePreview();

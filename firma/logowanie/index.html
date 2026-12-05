@@ -79,7 +79,7 @@
 
   <script type="module">
     import { verifyPin, isLoggedIn, logout, isLockedOut, lockRemainingSeconds } from '/firma/auth.js?v=20';
-    import { loginDestination } from '/firma/routes.mjs?v=2';
+    import { loginDestination } from '/firma/routes.mjs?v=4';
 
     const destination = loginDestination(new URL(window.location.href));
     const form = document.getElementById('loginForm');

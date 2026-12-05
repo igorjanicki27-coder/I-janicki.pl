@@ -1,4 +1,4 @@
-import { legacyPanelDestination } from './routes.mjs?v=2';
+import { legacyPanelDestination } from './routes.mjs?v=4';
 
 window.location.replace(legacyPanelDestination(
   window.location.pathname,

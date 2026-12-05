@@ -1,3 +1,5 @@
+import { invoicePaymentMode, receivables } from './receivables.mjs';
+import { summarizeOwnInvoices } from './own-invoices.mjs';
 import {
   calculateFirmLedger,
   formatCurrency,
@@ -8,13 +10,13 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=25';
+} from './logic.js?v=26';
 import {
   deleteAttachment,
   getAttachment,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=38';
+} from './storage.js?v=40';
 import {
   icon,
   escapeHtml,
@@ -36,34 +38,43 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=52';
-import { warsawDateKey } from './compensation-reminders.mjs?v=3';
+} from './core.js?v=55';
+import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { openInvoicePreview } from './invoice.js?v=28';
-import { bindInvoiceCheckboxes, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=4';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=6';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,
 } from './invoice-numbering.mjs?v=1';
 
 // --- State ---
-import { PANEL_HOME_PATH } from './routes.mjs?v=2';
+import { PANEL_HOME_PATH } from './routes.mjs?v=4';
 
-let state = await loadPanelState();
+let state;
+let financePage;
+let externalInvoiceNotice = '';
 
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
-setModalRoot(modalRoot);
+
 
 const ATTACHMENT_ACCEPT = '.pdf,.zip,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,image/*,application/zip,application/x-zip-compressed';
 const ATTACHMENT_HELP = `PDF, zdjęcie lub ZIP, do ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB`;
 
 function persist() {
   state = persistState(state);
+  financePage?.onSave(state);
   firm = getSelectedFirm(state);
   rememberContext(state);
 }
 
-let firm = getSelectedFirm(state);
+let firm;
+
+export function bindFinanceInvoices(panelState, callbacks) {
+  state = panelState;
+  firm = getSelectedFirm(state);
+  financePage = callbacks;
+}
 
 function removeLinkedWalletEntries(invoiceId) {
   if (!firm) return;
@@ -73,79 +84,6 @@ function removeLinkedWalletEntries(invoiceId) {
 function removeLinkedExpenses(invoiceId) {
   if (!firm) return;
   firm.expenses = (firm.expenses || []).filter((entry) => entry.linkedInvoiceId !== invoiceId);
-}
-
-function ensureIncomeForOwnInvoice(invoice) {
-  if (!firm) return;
-  if (!firm.walletEntries) firm.walletEntries = [];
-  const existing = firm.walletEntries.find((entry) => entry.linkedInvoiceId === invoice.id && entry.type === 'income');
-  const nextEntry = {
-    id: existing?.id || uid(),
-    type: 'income',
-    date: invoice.issueDate,
-    title: invoice.title || invoice.number || 'Wpłata klienta',
-    amount: invoice.amount,
-    period: invoice.month || invoice.issueDate?.slice(0, 7),
-    linkedInvoiceId: invoice.id,
-    createdAt: existing?.createdAt || new Date().toISOString(),
-  };
-  firm.walletEntries = [
-    ...(firm.walletEntries || []).filter((entry) => entry.id !== nextEntry.id),
-    nextEntry,
-  ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-}
-
-function ensureExpenseForExternalInvoice(invoice, payer) {
-  if (!firm) return;
-  if (!firm.expenses) firm.expenses = [];
-  const existing = firm.expenses.find((entry) => entry.linkedInvoiceId === invoice.id);
-  const nextExpense = {
-    id: existing?.id || uid(),
-    date: getInvoiceDate(invoice),
-    month: getInvoiceMonthKey(invoice),
-    category: invoice.category || 'inne',
-    amount: invoice.amount,
-    payer,
-    vendor: invoice.vendor || '',
-    description: invoice.title || invoice.number || '',
-    linkedInvoiceId: invoice.id,
-    attachmentIds: invoice.attachmentIds || [],
-    createdAt: existing?.createdAt || new Date().toISOString(),
-  };
-  firm.expenses = [
-    ...(firm.expenses || []).filter((entry) => entry.id !== nextExpense.id),
-    nextExpense,
-  ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-}
-
-function syncInvoiceFinancialState(invoice, paidBy) {
-  if (!firm || !invoice) return;
-
-  invoice.paidBy = paidBy;
-  invoice.status = paidBy ? 'paid' : 'issued';
-
-  removeLinkedWalletEntries(invoice.id);
-  removeLinkedExpenses(invoice.id);
-
-  // Faktury z flagą skipAccounting są całkowicie pomijane w rozliczeniach
-  if (invoice.skipAccounting) {
-    return;
-  }
-
-  if (!paidBy) {
-    return;
-  }
-
-  if (invoice.kind === 'own') {
-    if (paidBy === 'client') {
-      ensureIncomeForOwnInvoice(invoice);
-    }
-    return;
-  }
-
-  if (invoice.kind === 'external') {
-    ensureExpenseForExternalInvoice(invoice, paidBy === 'client' ? 'client_card' : 'my_funds');
-  }
 }
 
 function findInvoice(id) {
@@ -160,23 +98,11 @@ function findInvoiceGlobal(invoiceId, firmId) {
   return { invoice: inv, firm: f };
 }
 
-function findAllOwnInvoices() {
-  const result = [];
-  for (const f of state.firms) {
-    for (const inv of f.invoices) {
-      if (inv.kind === 'own' && inv.status !== 'cancelled') {
-        result.push({ invoice: inv, firm: f });
-      }
-    }
-  }
-  result.sort((a, b) => (b.invoice.issueDate || '').localeCompare(a.invoice.issueDate || ''));
-  return result;
-}
-
 function renderAllOwnInvoicesView() {
-  const allOwn = findAllOwnInvoices();
+  const { entries: allOwn, totals } = summarizeOwnInvoices(state.firms);
+  const accounts = new Map(state.firms.map((f) => [f.id, receivables(f)]));
   return `
-    <div class="firm-list-page">
+    <div class="firm-list-page own-invoices-page">
       <div class="list-page-head">
         <div>
           <p class="eyebrow">Moje faktury</p>
@@ -186,10 +112,14 @@ function renderAllOwnInvoicesView() {
           </div>
         </div>
         ${state.firms.length ? `
-          <button class="primary-button compact-button" type="button" data-action="add-global-own-invoice">${icon('plus')}Dodaj fakturę własną</button>
+          <div class="own-invoice-actions">
+            <button class="ghost-button compact-button" type="button" data-action="add-global-external-invoice">${icon('plus')}Dodaj fakturę zewnętrzną</button>
+            <button class="primary-button compact-button" type="button" data-action="add-global-own-invoice">${icon('plus')}Dodaj fakturę własną</button>
+          </div>
         ` : ''}
       </div>
 
+      ${externalInvoiceNotice ? `<p class="external-invoice-notice" role="status">${escapeHtml(externalInvoiceNotice)}</p>` : ''}
       ${allOwn.length === 0 ? `
         <div class="empty-block">
           <p>${state.firms.length ? 'Brak faktur własnych.' : 'Dodaj pierwszą firmę, aby wystawić fakturę.'}</p>
@@ -211,9 +141,9 @@ function renderAllOwnInvoicesView() {
             </thead>
             <tbody>
               ${allOwn.map(({ invoice, firm }, i) => {
-                const paid = invoice.paidBy === 'me' || invoice.paidBy === 'client';
-                const statusLabel = paid ? (invoice.paidBy === 'me' ? 'Opłacona' : 'Opłac. klient') : 'Nieopłacona';
-                const statusTone = paid ? 'tone-mint' : 'tone-amber';
+                const item = accounts.get(firm.id).byKey.get('invoice:' + invoice.id);
+                const statusLabel = invoicePaymentLabel(invoice, item);
+                const statusTone = item?.remainingCents ? 'tone-amber' : 'tone-mint';
                 return `
                 <tr>
                   <td class="col-lp">${i + 1}</td>
@@ -244,20 +174,34 @@ function renderAllOwnInvoicesView() {
           </table>
         </div>
       `}
+      <footer class="own-invoice-totals" aria-label="Suma wystawionych faktur własnych">
+        <dl>
+          ${[['Miesiąc', totals.month], ['Kwartał', totals.quarter], ['Rok', totals.year], ['Zawsze', totals.all]]
+            .map(([label, amount]) => `<div><dt>${label}</dt><dd>${formatCurrency(amount / 100)}</dd></div>`).join('')}
+        </dl>
+      </footer>
     </div>
   `;
 }
 
 // --- Invoice row rendering ---
-function renderInvoiceRow(invoice, index, showActions = false) {
-  const kindLabel = invoice.kind === 'own' ? 'W' : 'Z';
-  const kindTitle = invoice.kind === 'own' ? 'Wewnetrzna (wystawiona dla klienta)' : 'Zewnetrzna (dokument kosztowy)';
-  const paid = invoice.paidBy === 'me' || invoice.paidBy === 'client';
-  const budgetFlag = invoice.skipAccounting
-    ? '<span class="table-subline">Pominięta w rozliczeniach</span>'
-    : invoice.subtractFromBudget === false
-      ? '<span class="table-subline">Nie odejmuje od budżetu</span>'
-      : '';
+function invoicePaymentLabel(invoice, item) {
+  const mode = invoicePaymentMode(invoice);
+  if (mode === 'cancelled') return 'Anulowana';
+  if (invoice.skipAccounting) return '0 zł w rozliczeniach';
+  if (mode === 'client-account') return 'Pobrano z konta klienta';
+  if (mode === 'paid' || item?.remainingCents === 0) return 'Opłacona';
+  if (item && item.remainingCents < item.amountCents) return 'Częściowo opłacona · pozostało ' + formatCurrency(item.remainingCents / 100);
+  return mode === 'unknown' ? 'Do określenia płatności' : 'Nieopłacona';
+}
+
+function renderInvoiceRow(invoice, index, showActions, item) {
+  const own = invoice.kind === 'own';
+  const kindLabel = own ? 'W' : 'Z';
+  const kindTitle = own ? 'Faktura własna' : 'Faktura cudza';
+  const paymentLabel = invoicePaymentLabel(invoice, item);
+  const budgetFlag = invoice.subtractFromBudget === false && !invoice.skipAccounting
+    ? '<span class="table-subline">Nie odejmuje od budżetu</span>' : '';
   return `
     <tr data-id="${invoice.id}">
       <td class="col-lp" data-label="Lp.">${index + 1}</td>
@@ -265,14 +209,16 @@ function renderInvoiceRow(invoice, index, showActions = false) {
       <td class="col-title" data-label="Tytuł">
         <strong>${escapeHtml(invoice.title || invoice.vendor || invoice.number || '-')}</strong>
         ${invoice.kind === 'external' && invoice.vendor ? `<span class="table-subline">${escapeHtml(invoice.vendor)}</span>` : ''}
+        <span class="table-subline">${paymentLabel}</span>
         ${budgetFlag}
       </td>
       <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
-      <td class="col-amount" data-label="Kwota">${formatCurrency(invoice.amount)}</td>
+      <td class="col-amount" data-label="Kwota">${formatCurrency(invoice.skipAccounting ? 0 : invoice.amount)}
+        ${invoice.skipAccounting ? `<span class="table-subline">Na fakturze: ${formatCurrency(invoice.amount)}</span>` : ''}</td>
       <td class="col-kind" data-label="Typ">
         <span class="kind-badge kind-${invoice.kind}" title="${escapeHtml(kindTitle)}">${kindLabel}</span>
       </td>
-      ${!showActions ? '' : paid ? `
+      ${!showActions ? '' : `
         <td class="col-actions" data-label="Akcje">
           <div class="actions-dropdown">
             <button class="mini-button actions-toggle" type="button" data-action="toggle-actions" data-id="${invoice.id}" title="Akcje">⋯</button>
@@ -281,23 +227,7 @@ function renderInvoiceRow(invoice, index, showActions = false) {
               <button class="table-action-btn" type="button" data-action="view-invoice" data-id="${invoice.id}" title="Szczegoly">${icon('file')} Szczegoly</button>
               <button class="table-action-btn" type="button" data-action="download-attachment" data-id="${invoice.id}" title="Pobierz">${icon('download')} Pobierz</button>
               <button class="table-action-btn" type="button" data-action="edit-invoice" data-id="${invoice.id}" title="Edytuj">${icon('edit')} Edytuj</button>
-              <button class="table-action-btn tone-amber" type="button" data-action="unmark-paid" data-id="${invoice.id}" title="Cofnij oplacenie">${icon('rotate-ccw')} Cofnij</button>
-              <button class="table-action-btn tone-danger" type="button" data-action="delete-invoice" data-id="${invoice.id}" title="Usun">${icon('trash')} Usun</button>
-            </div>
-          </div>
-        </td>
-      ` : `
-        <td class="col-actions" data-label="Akcje">
-          <div class="actions-dropdown">
-            <button class="mini-button actions-toggle" type="button" data-action="toggle-actions" data-id="${invoice.id}" title="Akcje">⋯</button>
-            <div class="actions-menu" data-actions-menu="${invoice.id}">
-              <button class="table-action-btn" type="button" data-action="preview-invoice" data-id="${invoice.id}" title="Podglad faktury">${icon('eye')} Podglad</button>
-              <button class="table-action-btn" type="button" data-action="view-invoice" data-id="${invoice.id}" title="Szczegoly">${icon('file')} Szczegoly</button>
-              <button class="table-action-btn" type="button" data-action="download-attachment" data-id="${invoice.id}" title="Pobierz">${icon('download')} Pobierz</button>
-              <button class="table-action-btn" type="button" data-action="edit-invoice" data-id="${invoice.id}" title="Edytuj">${icon('edit')} Edytuj</button>
-              <button class="table-action-btn tone-me" type="button" data-action="mark-paid-me" data-id="${invoice.id}" title="Oplacilem ja">${icon('wallet')} Ja oplacilem</button>
-              <button class="table-action-btn tone-client" type="button" data-action="mark-paid-client" data-id="${invoice.id}" title="Oplacil klient">${icon('wallet')} Klient oplacil</button>
-              <button class="table-action-btn tone-amber" type="button" data-action="cancel-invoice" data-id="${invoice.id}" title="Anuluj fakture">${icon('x-circle')} Anuluj</button>
+              ${invoice.status !== 'cancelled' ? `<button class="table-action-btn tone-amber" type="button" data-action="cancel-invoice" data-id="${invoice.id}">${icon('x-circle')} Anuluj</button>` : ''}
               <button class="table-action-btn tone-danger" type="button" data-action="delete-invoice" data-id="${invoice.id}" title="Usun">${icon('trash')} Usun</button>
             </div>
           </div>
@@ -307,7 +237,7 @@ function renderInvoiceRow(invoice, index, showActions = false) {
   `;
 }
 
-function renderInvoiceTable(invoices, emptyMessage, showActions = false, groupByMonth = false) {
+export function renderInvoiceTable(invoices, emptyMessage, showActions = false, groupByMonth = false, account = receivables(firm)) {
   if (invoices.length === 0) {
     return `
       <div class="empty-block compact">
@@ -338,7 +268,7 @@ function renderInvoiceTable(invoices, emptyMessage, showActions = false, groupBy
                 ? `<tr class="month-separator-row"><td colspan="7">${monthLabel(month)}</td></tr>`
                 : '';
               currentMonth = month;
-              return separator + renderInvoiceRow(invoice, index, showActions);
+              return separator + renderInvoiceRow(invoice, index, showActions, account.byKey.get('invoice:' + invoice.id));
             }).join('');
           })()}
         </tbody>
@@ -423,10 +353,10 @@ function renderInvoices() {
   allInvoices = filterInvoicesByMonth(allInvoices, selectedMonth);
   allInvoices.sort((a, b) => getInvoiceDate(b).localeCompare(getInvoiceDate(a)));
 
-  const unpaidInvoices = allInvoices.filter((inv) => !inv.paidBy && inv.status !== 'cancelled');
-  const paidByMe = allInvoices.filter((inv) => inv.paidBy === 'me' && inv.status !== 'cancelled');
-  const paidByClient = allInvoices.filter((inv) => inv.paidBy === 'client' && inv.status !== 'cancelled');
-
+  const account = receivables(firm);
+  const unpaidInvoices = allInvoices.filter((inv) => account.byKey.get('invoice:' + inv.id)?.remainingCents > 0
+    || invoicePaymentMode(inv) === 'unknown');
+  const paidInvoices = allInvoices.filter((inv) => invoicePaymentMode(inv) !== 'cancelled' && !unpaidInvoices.includes(inv));
   return `
     <section class="section-band">
       <div class="panel-head panel-head-3col">
@@ -472,24 +402,10 @@ function renderInvoices() {
         </div>
       ` : ''}
 
-        ${statusFilter !== 'unpaid' ? `<div class="invoices-section invoices-paid-me">
-          <div class="invoices-section-head">
-            <h4 class="invoices-section-title tone-mint">● Oplacilem ja</h4>
-            <span class="invoices-section-count">${paidByMe.length}</span>
-          </div>
-          ${renderInvoiceTable(paidByMe, 'Brak faktur oplaconych przeze mnie.', true, selectedMonth === '__all__')}
-        </div>
-
-        <div class="invoices-section invoices-paid-client">
-          <div class="invoices-section-head">
-            <h4 class="invoices-section-title tone-cyan">● Oplacil klient</h4>
-            <span class="invoices-section-count">${paidByClient.length}</span>
-          </div>
-          ${renderInvoiceTable(paidByClient, 'Brak faktur oplaconych przez klienta.', true, selectedMonth === '__all__')}
-        </div>` : ''}
-
+        ${statusFilter !== 'unpaid' && paidInvoices.length ? `<div class="invoices-section"><h4>Rozliczone faktury</h4>
+          ${renderInvoiceTable(paidInvoices, '', true, selectedMonth === '__all__', account)}</div>` : ''}
         ${statusFilter === 'unpaid' && unpaidInvoices.length === 0 ? '<div class="empty-block"><p>Brak faktur do zapłaty w tym zakresie.</p></div>' : ''}
-        ${statusFilter === 'paid' && paidByMe.length + paidByClient.length === 0 ? '<div class="empty-block"><p>Brak opłaconych faktur w tym zakresie.</p></div>' : ''}
+        ${statusFilter === 'paid' && paidInvoices.length === 0 ? '<div class="empty-block"><p>Brak opłaconych faktur w tym zakresie.</p></div>' : ''}
 
 
     </section>
@@ -517,32 +433,36 @@ function openInvoiceEdit(invoice, invoiceFirm = firm) {
       firm: invoiceFirm,
       invoice,
       onSave: () => {
-        state.ui.selectedFirmId = invoiceFirm.id;
         persist();
         render();
       },
     });
   }
-  openExternalInvoiceForm(invoice);
+  openExternalInvoiceForm(invoice, invoiceFirm);
 }
 
-function openExternalInvoiceForm(existingInvoice = null) {
-  if (!firm) return;
-  const firmId = firm.id;
+function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
+  if (!fixedFirm && !state.firms.length) return;
+  const fixedFirmId = fixedFirm?.id;
   const isEdit = Boolean(existingInvoice);
   const addedDate = warsawDateKey();
-  const { months } = getInvoiceMonthOptions(firm, state.ui.selectedMonth);
-  const monthOptions = [...new Set([addedDate.slice(0, 7), ...months])].sort().reverse();
+  const currentMonth = addedDate.slice(0, 7);
+  function availableMonths(company) {
+    if (!company) return [currentMonth];
+    const { months } = getInvoiceMonthOptions(company, fixedFirmId ? state.ui.selectedMonth : null);
+    return [...new Set([currentMonth, ...months])].sort().reverse();
+  }
+  const monthOptions = availableMonths(fixedFirm);
 
   openModal(
-    isEdit ? 'Edytuj fakturę cudzą' : 'Dodaj fakturę cudzą',
+    isEdit ? 'Edytuj fakturę zewnętrzną' : 'Dodaj fakturę zewnętrzną',
     `
       <form id="externalInvoiceForm" class="form-grid form-grid--single">
         <fieldset class="external-invoice-fields">
           ${isEdit ? '' : `
-            <div class="external-invoice-kind">
+            ${fixedFirm ? `<div class="external-invoice-kind">
               <button type="button" class="ghost-button" data-action="open-own-invoice">Wystaw fakturę własną</button>
-            </div>
+            </div>` : ''}
             <div class="invoice-drop-zone" data-invoice-drop tabindex="0" aria-label="Pole załącznika faktury">
               <strong>Przeciągnij lub wklej fakturę</strong>
               <span>${ATTACHMENT_HELP}</span>
@@ -554,22 +474,23 @@ function openExternalInvoiceForm(existingInvoice = null) {
               <span data-invoice-file role="status" hidden></span>
             </div>
           `}
+          ${fixedFirm ? '' : labeledInput({ name: 'firmId', label: 'Firma', type: 'select', required: true,
+            options: [{ value: '', label: 'Wybierz firmę' }, ...state.firms.map((item) => ({
+              value: escapeHtml(item.id), label: escapeHtml(firmDisplayName(item)),
+            }))],
+          })}
           ${labeledInput({ name: 'title', label: 'Nazwa faktury', value: existingInvoice?.title || '', required: true })}
           <div class="form-row">
             ${labeledInput({ name: 'number', label: 'Nr FV', value: existingInvoice?.number || '', required: true })}
             ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existingInvoice?.amount ?? '', min: '0.01', step: '0.01', required: true })}
           </div>
-          ${isEdit ? '' : labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select', value: monthOptions.includes(state.ui.selectedMonth) ? state.ui.selectedMonth : addedDate.slice(0, 7), options: monthOptions.map((month) => ({ value: month, label: monthLabel(month) })) })}
-          <div class="field checkbox-row field-span-2" id="extInvoiceCheckboxes">
-            <label class="checkbox-opt">
-              <input type="checkbox" name="skipBudget" value="1" ${existingInvoice?.subtractFromBudget === false ? 'checked' : ''} />
-              <span>Nie odejmuj od budżetu</span>
-            </label>
-            <label class="checkbox-opt">
-              <input type="checkbox" name="skipAccounting" value="1" ${existingInvoice?.skipAccounting ? 'checked' : ''} />
-              <span>Pomiń w rozliczeniach</span>
-            </label>
-          </div>
+          ${isEdit ? '' : labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select',
+            value: fixedFirmId && monthOptions.includes(state.ui.selectedMonth) ? state.ui.selectedMonth : currentMonth,
+            options: monthOptions.map((month) => ({ value: month, label: monthLabel(month) })),
+          })}
+          ${labeledInput({ name: 'issueDate', label: 'Data wystawienia', type: 'date',
+            value: existingInvoice?.issueDate || existingInvoice?.recordedDate || addedDate, required: true })}
+          ${invoiceAccountingFields(existingInvoice)}
           <p class="form-warning" data-invoice-error role="alert" hidden></p>
           ${modalActions(isEdit ? 'Zapisz zmiany' : 'Dodaj fakturę')}
         </fieldset>
@@ -579,6 +500,8 @@ function openExternalInvoiceForm(existingInvoice = null) {
   );
 
   const form = document.getElementById('externalInvoiceForm');
+  const firmSelect = form.elements.namedItem('firmId');
+  const monthSelect = form.elements.namedItem('month');
   const fieldset = form.querySelector('fieldset');
   const dialogClose = form.closest('.modal-card').querySelector('[data-action="close-modal"]');
   const submitButton = form.querySelector('[type="submit"]');
@@ -594,6 +517,15 @@ function openExternalInvoiceForm(existingInvoice = null) {
     errorMessage.textContent = message;
     errorMessage.hidden = !message;
   }
+
+  firmSelect?.addEventListener('change', () => {
+    const company = state.firms.find((item) => item.id === firmSelect.value);
+    const months = availableMonths(company);
+    const selected = monthSelect.value;
+    monthSelect.replaceChildren(...months.map((month) => new Option(monthLabel(month), month)));
+    monthSelect.value = months.includes(selected) ? selected : currentMonth;
+    showError();
+  });
 
   function selectFile(files) {
     if (!files.length || fieldset.disabled) return;
@@ -617,7 +549,6 @@ function openExternalInvoiceForm(existingInvoice = null) {
     showError();
   }
 
-  bindInvoiceCheckboxes('extInvoiceCheckboxes');
   titleInput.addEventListener('input', () => titleInput.setCustomValidity(''));
 
   if (dropZone) {
@@ -666,6 +597,12 @@ function openExternalInvoiceForm(existingInvoice = null) {
     event.preventDefault();
     if (fieldset.disabled) return;
     const data = new FormData(form);
+    const firmId = fixedFirmId || data.get('firmId');
+    let company = state.firms.find((item) => item.id === firmId);
+    if (!company) {
+      showError('Wybierz firmę z listy.');
+      return;
+    }
     const title = String(data.get('title') || '').trim();
     if (!title) {
       titleInput.setCustomValidity('Podaj nazwę faktury.');
@@ -679,7 +616,7 @@ function openExternalInvoiceForm(existingInvoice = null) {
       return;
     }
     const month = existingInvoice ? getInvoiceMonthKey(existingInvoice) : String(data.get('month') || '');
-    if (!isEdit && !monthOptions.includes(month)) return;
+    if (!isEdit && !availableMonths(company).includes(month)) return;
 
     const skipAccounting = data.has('skipAccounting');
     const attachmentId = file ? uid() : null;
@@ -701,17 +638,19 @@ function openExternalInvoiceForm(existingInvoice = null) {
       }
     }
 
-    if (firm?.id !== firmId || !form.isConnected) {
+    company = state.firms.find((item) => item.id === firmId);
+    if (!form.isConnected || !company || (fixedFirmId && firm?.id !== fixedFirmId)) {
       if (attachmentId) void deleteAttachment(attachmentId);
+      if (form.isConnected) showError('Nie znaleziono firmy do zapisania faktury.');
       return;
     }
 
-    const storedInvoice = isEdit ? findInvoice(existingInvoice.id) : null;
+    const storedInvoice = isEdit ? company.invoices.find((item) => item.id === existingInvoice.id) : null;
     if (isEdit && !storedInvoice) {
       showError('Nie znaleziono faktury do edycji.');
       return;
     }
-    const previousFirm = structuredClone(firm);
+    const previousFirm = structuredClone(company);
     const previousMonth = state.ui.selectedMonth;
     const invoice = storedInvoice || {
       id: uid(),
@@ -722,19 +661,18 @@ function openExternalInvoiceForm(existingInvoice = null) {
       status: 'issued',
       paidBy: null,
       vatMode: 'zw',
-      payer: 'my_funds',
       category: 'inne',
       items: [],
       attachmentIds: attachmentId ? [attachmentId] : [],
       createdAt,
     };
-    Object.assign(invoice, { title, number, amount, skipAccounting, subtractFromBudget: !skipAccounting && !data.has('skipBudget') });
+    Object.assign(invoice, { title, number, amount, issueDate: data.get('issueDate'), paymentMode: data.get('paymentMode'),
+      skipAccounting, subtractFromBudget: !data.has('skipBudget') });
 
-    if (isEdit && invoice.status !== 'cancelled') syncInvoiceFinancialState(invoice, invoice.paidBy);
-    if (!isEdit) firm.invoices.push(invoice);
-    firm.updatedAt = createdAt;
-    state.ui.selectedMonth = month;
-    appendFirmHistory(firm, {
+    if (!isEdit) company.invoices.push(invoice);
+    company.updatedAt = createdAt;
+    if (fixedFirmId) state.ui.selectedMonth = month;
+    appendFirmHistory(company, {
       area: 'invoice',
       action: isEdit ? 'edit' : 'create',
       title: isEdit ? 'Zmieniono fakturę kosztową' : 'Dodano fakturę kosztową',
@@ -746,11 +684,12 @@ function openExternalInvoiceForm(existingInvoice = null) {
     } catch {
       state.firms = state.firms.map((item) => item.id === firmId ? previousFirm : item);
       state.ui.selectedMonth = previousMonth;
-      firm = previousFirm;
+      firm = getSelectedFirm(state);
       if (attachmentId) void deleteAttachment(attachmentId);
       showError('Nie udało się zapisać faktury. Spróbuj ponownie.');
       return;
     }
+    if (!fixedFirmId) externalInvoiceNotice = `Faktura zewnętrzna zapisana dla firmy ${firmDisplayName(company)}.`;
     closeModal();
     render();
   });
@@ -816,12 +755,12 @@ async function deleteInvoice(id) {
 }
 
 // --- Invoice Detail Modal ---
-function openInvoiceDetailModal(invoice) {
+function openInvoiceDetailModal(invoice, owner = firm) {
   const items = invoice.items || [];
   const kindLabel = invoice.kind === 'own' ? 'Wlasna' : 'Zewnetrzna';
-  const paidLabel = invoice.paidBy === 'me' ? 'Oplacilem ja' : invoice.paidBy === 'client' ? 'Oplacil klient' : 'Nieoplacona';
+  const paidLabel = invoicePaymentLabel(invoice, receivables(owner).byKey.get('invoice:' + invoice.id));
   const budgetLabel = invoice.skipAccounting
-    ? 'Pominięta w rozliczeniach'
+    ? ''
     : invoice.subtractFromBudget === false
       ? 'Nie odejmuje od budżetu'
       : 'Odejmuje od budżetu';
@@ -898,7 +837,7 @@ function openInvoiceDetailModal(invoice) {
 }
 
 // --- Event Handling ---
-function handleClick(event) {
+export function handleInvoiceClick(event) {
   // Klikniecie w backdrop nie zamyka kreatora
   if (event.target instanceof HTMLElement && event.target.classList.contains('modal-overlay')) {
     return;
@@ -916,6 +855,7 @@ function handleClick(event) {
   }
 
   if (action === 'issue-invoice') return openExternalInvoiceForm();
+  if (action === 'add-global-external-invoice') return openExternalInvoiceForm(null, null);
   if (action === 'open-own-invoice' || action === 'add-global-own-invoice') {
     const invoiceFirm = action === 'open-own-invoice' ? firm : null;
     if (!invoiceFirm && (action === 'open-own-invoice' || !state.firms.length)) return;
@@ -940,91 +880,6 @@ function handleClick(event) {
     return render();
   }
 
-  if (action === 'mark-all-paid-me') {
-    if (!firm) return;
-    let changed = 0;
-    firm.invoices.forEach((inv) => {
-      if (!inv.paidBy && inv.status !== 'cancelled') {
-        syncInvoiceFinancialState(inv, 'me');
-        changed += 1;
-      }
-    });
-    firm.updatedAt = new Date().toISOString();
-    if (changed > 0) {
-      appendFirmHistory(firm, {
-        area: 'invoice',
-        action: 'status',
-        title: `Oznaczono ${changed} faktur jako opłacone przeze mnie`,
-      });
-    }
-    persist();
-    return render();
-  }
-  if (action === 'mark-all-paid-client') {
-    if (!firm) return;
-    let changed = 0;
-    firm.invoices.forEach((inv) => {
-      if (!inv.paidBy && inv.status !== 'cancelled') {
-        syncInvoiceFinancialState(inv, 'client');
-        changed += 1;
-      }
-    });
-    firm.updatedAt = new Date().toISOString();
-    if (changed > 0) {
-      appendFirmHistory(firm, {
-        area: 'invoice',
-        action: 'status',
-        title: `Oznaczono ${changed} faktur jako opłacone przez klienta`,
-      });
-    }
-    persist();
-    return render();
-  }
-  if (action === 'mark-paid-me') {
-    const invoice = findInvoice(target.dataset.id);
-    if (!invoice) return;
-    syncInvoiceFinancialState(invoice, 'me');
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'invoice',
-      action: 'status',
-      title: 'Faktura opłacona przeze mnie',
-      amount: invoice.amount,
-      meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
-    });
-    persist();
-    return render();
-  }
-  if (action === 'mark-paid-client') {
-    const invoice = findInvoice(target.dataset.id);
-    if (!invoice) return;
-    syncInvoiceFinancialState(invoice, 'client');
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'invoice',
-      action: 'status',
-      title: 'Faktura opłacona przez klienta',
-      amount: invoice.amount,
-      meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
-    });
-    persist();
-    return render();
-  }
-  if (action === 'unmark-paid') {
-    const invoice = findInvoice(target.dataset.id);
-    if (!invoice) return;
-    syncInvoiceFinancialState(invoice, null);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'invoice',
-      action: 'status',
-      title: 'Cofnięto opłacenie faktury',
-      amount: invoice.amount,
-      meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
-    });
-    persist();
-    return render();
-  }
   if (action === 'preview-invoice') {
     const invoice = findInvoice(target.dataset.id);
     if (!invoice) return;
@@ -1135,7 +990,7 @@ function handleClick(event) {
   if (action === 'view-global-invoice') {
     const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
     if (!result) return;
-    openInvoiceDetailModal(result.invoice);
+    openInvoiceDetailModal(result.invoice, result.firm);
     return;
   }
   if (action === 'edit-global-invoice') {
@@ -1213,6 +1068,7 @@ function handleClick(event) {
 
 // --- Render ---
 function render() {
+  if (financePage) return financePage.render();
   firm = getSelectedFirm(state);
   const section = state.ui.activeTab;
   if (!firm && section !== 'my-invoices') return window.location.replace(PANEL_HOME_PATH);
@@ -1233,48 +1089,57 @@ function render() {
   }
 }
 
-// --- Init ---
-document.body.addEventListener('click', handleClick);
+export async function startInvoicePage() {
+  state = await loadPanelState();
+  firm = getSelectedFirm(state);
+  setModalRoot(modalRoot);
+  // --- Init ---
+  document.body.addEventListener('click', handleInvoiceClick);
 
-// Zamknij dropdowny po kliknięciu poza menu
-document.body.addEventListener('click', (event) => {
-  if (!event.target.closest('.actions-dropdown')) {
-    document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
-  }
-  if (!event.target.closest('.display-dropdown')) {
-    const dm = document.querySelector('[data-display-menu].open');
-    if (dm) dm.classList.remove('open');
-  }
-});
-
-document.body.addEventListener('change', (event) => {
-  const firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
-  if (firmTarget) {
-    if (!state.firms.some((item) => item.id === firmTarget.value)) return;
-    return navigateTo('invoices', firmTarget.value);
-  }
-
-  const target = event.target.closest('[data-action="select-month-dropdown"]');
-  if (!target) return;
-  if (!firm) return;
-
-  state.ui.selectedMonth = target.value;
-  persist();
-  render();
-});
-
-render();
-
-// Przywróć podgląd faktury podczas odświeżenia tego samego widoku.
-const previewKey = 'ijanicki_firma_previewInvoice';
-const rawPreview = sessionStorage.getItem(previewKey);
-if (rawPreview) {
-  sessionStorage.removeItem(previewKey);
-  try {
-    const saved = JSON.parse(rawPreview);
-    if (saved.invoice && saved.issuer && (state.ui.activeTab === 'my-invoices' || saved.firm?.id === firm?.id)) {
-      const restoredFirm = state.firms.find((item) => item.id === saved.firm?.id) || saved.firm;
-      openInvoicePreview({ invoice: saved.invoice, firm: restoredFirm, issuer: saved.issuer });
+  // Zamknij dropdowny po kliknięciu poza menu
+  document.body.addEventListener('click', (event) => {
+    if (!event.target.closest('.actions-dropdown')) {
+      document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
     }
-  } catch (_) { /* ignoruj błędy parsowania */ }
+    if (!event.target.closest('.display-dropdown')) {
+      const dm = document.querySelector('[data-display-menu].open');
+      if (dm) dm.classList.remove('open');
+    }
+  });
+
+  document.body.addEventListener('change', (event) => {
+    const firmTarget = event.target.closest('[data-action="select-firm-dropdown"]');
+    if (firmTarget) {
+      if (!state.firms.some((item) => item.id === firmTarget.value)) return;
+      return navigateTo('invoices', firmTarget.value);
+    }
+
+    const target = event.target.closest('[data-action="select-month-dropdown"]');
+    if (!target) return;
+    if (!firm) return;
+
+    state.ui.selectedMonth = target.value;
+    persist();
+    render();
+  });
+
+  render();
+
+  restoreInvoicePreview();
+}
+
+export function restoreInvoicePreview() {
+  // Przywróć podgląd faktury podczas odświeżenia tego samego widoku.
+  const previewKey = 'ijanicki_firma_previewInvoice';
+  const rawPreview = sessionStorage.getItem(previewKey);
+  if (rawPreview) {
+    sessionStorage.removeItem(previewKey);
+    try {
+      const saved = JSON.parse(rawPreview);
+      if (saved.invoice && saved.issuer && (state.ui.activeTab === 'my-invoices' || saved.firm?.id === firm?.id)) {
+        const restoredFirm = state.firms.find((item) => item.id === saved.firm?.id) || saved.firm;
+        openInvoicePreview({ invoice: saved.invoice, firm: restoredFirm, issuer: saved.issuer });
+      }
+    } catch (_) { /* ignoruj błędy parsowania */ }
+  }
 }

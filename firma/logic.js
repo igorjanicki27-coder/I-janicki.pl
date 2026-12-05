@@ -1,4 +1,5 @@
-import { getCompensationPayments } from './compensation-reminders.mjs?v=3';
+import { receivables } from './receivables.mjs';
+import { getCompensationPayments, warsawDateKey } from './compensation-reminders.mjs?v=4';
 
 export const EXPENSE_CATEGORIES = [
   { value: 'google_ads', label: 'Google Ads' },
@@ -96,6 +97,10 @@ export function getInvoiceMonthKey(invoice) {
     return currentMonthKey();
   }
   return invoice.month || monthFromDate(getInvoiceDate(invoice));
+}
+
+export function isOwnInvoicePaid(invoice) {
+  return invoice.status === 'paid' || invoice.paidBy === 'client' || invoice.paidBy === 'me';
 }
 
 export function getInvoiceDate(invoice) {
@@ -259,7 +264,7 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
         && !linkedInvoice?.skipAccounting
         && (!expense.linkedInvoiceId || !invoiceMap.has(expense.linkedInvoiceId));
     }),
-    ...externalInvoices
+    ...[...externalInvoices, ...ownInvoices.filter((invoice) => invoice.paymentMode)]
       .filter((invoice) => {
         if (invoice.status === 'cancelled') return false;
         if (invoice.subtractFromBudget !== false) return true;
@@ -271,7 +276,7 @@ export function getMonthFinancialEntries(firm, month, compensationEntries = getC
         month: getInvoiceMonthKey(invoice),
         category: invoice.category || 'inne',
         amount: roundCurrency(invoice.amount || 0),
-        payer: invoice.paidBy === 'client'
+        payer: (invoice.paymentMode ? invoice.paymentMode === 'client-account' : invoice.paidBy === 'client')
           ? 'client_card'
           : invoice.paidBy === 'me'
             ? 'my_funds'
@@ -340,7 +345,7 @@ export function getBudgetExpenses(firm, year) {
   return [...amountsByDate.entries()].map(([date, amountCents]) => ({ date, amountCents }));
 }
 
-export function calculateFirmLedger(firm, today) {
+export function calculateFirmLedger(firm, today = warsawDateKey()) {
   const compensationEntries = getCompensationEntries(firm, today);
   const months = getOrderedMonths(firm, compensationEntries);
   const monthConfigMap = getMonthConfigMap(firm);
@@ -377,7 +382,7 @@ export function calculateFirmLedger(firm, today) {
     const compensationPercent = roundCurrency(monthConfig.compensationPercent || 0);
     const suggestedCompensation = roundCurrency((budget * compensationPercent) / 100);
     const compensation = sum(monthCompensationEntries.map((entry) => entry.amount));
-    const outstandingCompensation = sum(monthCompensationEntries.filter((entry) => !entry.paid).map((entry) => entry.amount));
+    const outstandingCompensation = sum(monthCompensationEntries.filter((entry) => !entry.paid && entry.date <= today).map((entry) => entry.amount));
     const adInjection = budget;
     const adCarryIn = carryAd;
     const settlementCarryIn = settlement;
@@ -419,13 +424,13 @@ export function calculateFirmLedger(firm, today) {
     const walletNet = roundCurrency(walletIncome - walletExpenses);
     const paymentsReceived = sum(
       incomeEntries
-        .filter((entry) => entry.source !== 'invoice')
+        .filter((entry) => entry.source !== 'invoice' && !entry.linkedInvoiceId)
         .map((entry) => entry.amount)
     );
     const clientCoveredDirectly = clientBudgetPaidExpenses;
     const unpaidOwnInvoices = sum(
       monthOwnInvoices
-        .filter((invoice) => invoice.status !== 'cancelled' && !invoice.paidBy)
+        .filter((invoice) => invoice.status !== 'cancelled' && !isOwnInvoicePaid(invoice))
         .map((invoice) => invoice.amount)
     );
     const settlementNetChange = roundCurrency(
@@ -503,8 +508,6 @@ export function calculateFirmLedger(firm, today) {
   const monthlyBudgetTotal = sum(rows.map((row) => row.budget));
   const totalBudget = roundCurrency(monthlyBudgetTotal + totalAdOnlyBudget);
   const totalCompensation = sum(rows.map((row) => row.compensation));
-  const totalOutstandingCompensation = sum(rows.map((row) => row.outstandingCompensation));
-  const totalUnpaidOwnInvoices = sum(rows.map((row) => row.unpaidOwnInvoices));
   const totalSuggestedCompensation = sum(rows.map((row) => row.suggestedCompensation));
   const totalBalanceAdded = sum(rows.map((row) => row.balanceAdded));
   const totalBalanceRemoved = sum(rows.map((row) => row.balanceRemoved));
@@ -519,12 +522,16 @@ export function calculateFirmLedger(firm, today) {
   const monthlySettlementNet = sum(rows.map((row) => row.settlementNetChange));
   const totalSettlementNet = roundCurrency(monthlySettlementNet + totalChargeableAdBudget);
   const totalPaymentsReceived = sum(rows.map((row) => row.paymentsReceived));
+  const account = receivables(firm, today);
+  const remaining = { external: 0, own: 0, salary: 0 };
+  for (const item of account.outstanding) remaining[item.type] += item.remainingCents;
   const adBalance = roundCurrency((rows[0]?.adEndingBalance || 0) + totalAdOnlyBudget);
   const walletBalance = roundCurrency((rows[0]?.settlementEndingBalance || 0) + totalChargeableAdBudget);
 
   return {
     months,
     rows,
+    account,
     adBudgetEntries,
     totals: {
       totalBudget,
@@ -532,8 +539,8 @@ export function calculateFirmLedger(firm, today) {
       totalAdOnlyBudget,
       totalChargeableAdBudget,
       totalCompensation,
-      totalOutstandingCompensation,
-      totalUnpaidOwnInvoices,
+      totalOutstandingCompensation: remaining.salary / 100,
+      totalUnpaidOwnInvoices: remaining.own / 100,
       totalSuggestedCompensation,
       totalBalanceAdded,
       totalBalanceRemoved,
@@ -549,7 +556,9 @@ export function calculateFirmLedger(firm, today) {
       totalWalletIncome,
       totalWalletExpenses,
       totalWalletNet,
-      amountDue: Math.max(0, walletBalance),
+      refundDue: remaining.external / 100,
+      credit: account.creditCents / 100,
+      amountDue: account.amountDueCents / 100,
       walletSurplus: Math.max(0, roundCurrency(-walletBalance)),
     },
   };

@@ -1,3 +1,5 @@
+import { warsawDateKey } from './compensation-reminders.mjs?v=4';
+import { invoicePaymentMode } from './receivables.mjs';
 import {
   calculateFirmLedger,
   currentMonthKey,
@@ -6,7 +8,7 @@ import {
   roundCurrency,
   uid,
   VAT_OPTIONS,
-} from './logic.js?v=25';
+} from './logic.js?v=26';
 import {
   appendFirmHistory,
   closeModal,
@@ -15,7 +17,7 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=52';
+} from './core.js?v=55';
 import { openInvoicePreview } from './invoice.js?v=28';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
 
@@ -33,42 +35,18 @@ export function getInvoiceMonthOptions(firm, selectedMonth) {
   };
 }
 
-export function bindInvoiceCheckboxes(containerId) {
-  const container = document.getElementById(containerId);
-  if (!container) return;
-
-  const skipBudget = container.querySelector('[name="skipBudget"]');
-  const skipAccounting = container.querySelector('[name="skipAccounting"]');
-  if (!skipBudget || !skipAccounting) return;
-
-  const syncState = () => {
-    if (skipAccounting.checked) skipBudget.checked = true;
-    const budgetOption = skipBudget.closest('.checkbox-opt');
-    budgetOption?.classList.toggle('is-locked', skipAccounting.checked);
-    skipBudget.setAttribute('aria-checked', String(skipBudget.checked));
-  };
-
-  container.addEventListener('change', (event) => {
-    const target = event.target;
-    if (target !== skipBudget && target !== skipAccounting) return;
-
-    if (target === skipBudget && skipAccounting.checked && !skipBudget.checked) {
-      skipBudget.checked = true;
-    }
-    syncState();
-  });
-
-  container.addEventListener('click', (event) => {
-    const option = event.target.closest('.checkbox-opt');
-    if (!option || !option.contains(skipBudget)) return;
-    if (skipAccounting.checked && event.target !== skipAccounting) {
-      event.preventDefault();
-      skipBudget.checked = true;
-      syncState();
-    }
-  });
-
-  syncState();
+export function invoiceAccountingFields(invoice) {
+  const mode = invoicePaymentMode(invoice);
+  return labeledInput({ name: 'paymentMode', label: 'Stan płatności', type: 'select',
+    value: ['paid', 'client-account'].includes(mode) ? mode : 'unpaid', options: [
+      { value: 'unpaid', label: 'Nieopłacona' }, { value: 'client-account', label: 'Pobrano z konta klienta' },
+      { value: 'paid', label: 'Opłacona' },
+    ] }) + `<div class="field checkbox-row field-span-2">
+      <label class="checkbox-opt"><input name="skipBudget" type="checkbox" ${invoice?.subtractFromBudget === false ? 'checked' : ''}>
+        <span>Nie odejmuj kwoty faktury od budżetu reklamowego</span></label>
+      <label class="checkbox-opt"><input name="skipAccounting" type="checkbox" ${invoice?.skipAccounting ? 'checked' : ''}>
+        <span>Oznacz jako fakturę 0 zł w rozliczeniach</span></label>
+    </div>`;
 }
 
 export function openOwnInvoiceForm(context) {
@@ -88,7 +66,7 @@ export function openOwnInvoiceForm(context) {
 function openOwnInvoiceDetails(context, prefill = null) {
   const { state, firm: fixedFirm } = context;
   const firm = fixedFirm || state.firms.find((item) => item.id === prefill?.firmId);
-  const issueDate = prefill?.issueDate || new Date().toISOString().slice(0, 10);
+  const issueDate = prefill?.issueDate || warsawDateKey();
   const { months, selectedMonth } = getInvoiceMonthOptions(firm, fixedFirm ? state.ui.selectedMonth : null);
   const month = prefill?.month || selectedMonth;
   const defaultTitle = (period) => 'Uslugi marketingowe - ' + monthLabel(period);
@@ -226,16 +204,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
           <span>Uwagi</span>
           <textarea name="notes" rows="2">${isEdit ? escapeHtml(existingInvoice.notes || '') : ''}</textarea>
         </label>
-        <div class="field checkbox-row field-span-2" id="ownInvoiceCheckboxes">
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipBudget" value="1" id="skipBudgetOwn" ${isEdit && existingInvoice.subtractFromBudget === false ? 'checked' : ''} />
-            <span>Nie odejmuj od budżetu</span>
-          </label>
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipAccounting" value="1" id="skipAccountingOwn" ${isEdit && existingInvoice.skipAccounting ? 'checked' : ''} />
-            <span>Pomiń w rozliczeniach</span>
-          </label>
-        </div>
+        ${invoiceAccountingFields(existingInvoice)}
         ${isEdit ? modalActions('Zapisz zmiany') : `
           <div class="modal-actions is-split">
             <button class="ghost-button" type="button" data-action="back-own-invoice-step2">Cofnij</button>
@@ -251,7 +220,6 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
   );
 
   const itemsContainer = document.getElementById('itemsContainer');
-  bindInvoiceCheckboxes('ownInvoiceCheckboxes');
 
   function refreshItemsUI() {
     itemsContainer.innerHTML = renderItems();
@@ -319,7 +287,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
     const formData = new FormData(form);
     const notes = String(formData.get('notes') || '').trim();
     const skipAccounting = !!formData.get('skipAccounting');
-    const subtractFromBudget = skipAccounting ? false : !formData.get('skipBudget');
+    const subtractFromBudget = !formData.has('skipBudget');
 
     const invoice = {
       ...(isEdit ? existingInvoice : {
@@ -349,6 +317,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
       notes,
       subtractFromBudget,
       skipAccounting,
+      paymentMode: formData.get('paymentMode'),
       amount: roundCurrency(total),
       items: itemsData,
       attachmentIds: existingInvoice?.attachmentIds || [],

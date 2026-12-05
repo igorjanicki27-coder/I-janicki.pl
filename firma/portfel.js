@@ -7,10 +7,10 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=25';
+} from './logic.js?v=26';
 import {
   getAttachment,
-} from './storage.js?v=38';
+} from './storage.js?v=40';
 import {
   icon,
   escapeHtml,
@@ -30,9 +30,9 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=52';
+} from './core.js?v=55';
 
-import { PANEL_HOME_PATH } from './routes.mjs?v=2';
+import { PANEL_HOME_PATH } from './routes.mjs?v=4';
 
 let state = await loadPanelState();
 

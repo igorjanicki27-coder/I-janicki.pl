@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { overduePostTabs, postSlots, postTodayKey } from '../firma/post-schedule.mjs';
+import { migratePublicationTabs, publicationEntriesForYear, setPublicationDone } from '../firma/publication-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
 
 const monthly = { id: 'google', name: 'Google', frequency: 'monthly', startDate: '2026-01-31' };
@@ -29,23 +30,24 @@ test('existing titles fill one slot per article and a cleared slot stays empty',
   assert.equal(overduePostTabs(firm(weekly, posts), '2026-01-18').length, 0);
 });
 
-test('missing titles trigger at 14 and 7 days, once per stage, with catch-up', () => {
-  const client = firm({ ...monthly, startDate: '2026-11-23' });
+const checklist = (tab, entries = []) => ({ id: 'firma', publicationTabs: [{ ...tab, entries }] });
+const dateEntry = (date, done) => ({ id: date, date, done });
+
+test('unchecked dates trigger at 14 and 7 days, once per stage, with catch-up', () => {
+  const client = checklist({ ...monthly, startDate: '2026-11-23' });
   const scan = (today) => getPostReminderDigest([client], today).reminders;
   assert.equal(scan('2026-11-08').length, 0);
   assert.equal(scan('2026-11-09')[0].days, 14);
   client.postReminderKeys = [scan('2026-11-10')[0].reminderKey];
   assert.equal(scan('2026-11-11').length, 0);
   assert.equal(scan('2026-11-16')[0].days, 7);
-  client.posts.push(publication('filled', '2026-11-12', 'Gotowe', { slotDate: '2026-11-23' }));
+  client.publicationTabs[0].entries.push(dateEntry('2026-11-23', true));
   assert.equal(scan('2026-11-16').length, 0);
 });
 
 test('Monday summary gives the next empty slot for every firm, and excludes overdue schedules', () => {
-  const client = firm({ ...monthly, startDate: '2026-11-23' }, [
-    publication('first', '2026-11-01', 'Gotowe', { slotDate: '2026-11-23' }),
-  ]);
-  const other = { id: 'inna', postTabs: [{ ...monthly, frequency: 'irregular' }] };
+  const client = checklist({ ...monthly, startDate: '2026-11-23' }, [dateEntry('2026-11-23', true)]);
+  const other = { ...checklist({ ...monthly, frequency: 'irregular' }), id: 'inna' };
   const scan = (today) => getPostReminderDigest([client, other], today);
   const today = '2026-11-09';
   const { allClear } = scan(today);
@@ -53,15 +55,15 @@ test('Monday summary gives the next empty slot for every firm, and excludes over
   assert.equal(scan('2026-11-10').allClear, null);
   client.postReminderKeys = [allClear.reminderKey];
   assert.equal(scan(today).allClear, null);
-  client.posts = [];
+  client.publicationTabs[0].entries = [];
   assert.equal(scan('2026-11-30').allClear, null);
   assert.equal(scan('2026-11-30').reminders[0].days, -7);
 });
 
-test('dated irregular entries with no title use the same reminder windows', () => {
+test('manual unchecked dates use the same reminder windows', () => {
   const tab = { ...monthly, frequency: 'irregular', startDate: '2026-12-01' };
-  const dateOnly = (id) => publication(id, '2026-11-23', '', { status: 'scheduled' });
-  const client = firm(tab, [dateOnly('one'), dateOnly('two'), publication('filled', '2026-11-23', 'Gotowe')]);
+  const dateOnly = (id, done) => ({ id, date: '2026-11-23', done });
+  const client = checklist(tab, [dateOnly('one', false), dateOnly('two', false), dateOnly('filled', true)]);
   const scan = (today) => getPostReminderDigest([client], today);
   assert.equal(scan('2026-11-02').allClear.statuses[0].next.date, '2026-11-23');
   const first = scan('2026-11-09');
@@ -71,9 +73,42 @@ test('dated irregular entries with no title use the same reminder windows', () =
   client.postReminderKeys = first.reminders.map(({ reminderKey }) => reminderKey);
   assert.equal(scan('2026-11-10').reminders.length, 0);
   assert.deepEqual(scan('2026-11-16').reminders.map(({ days }) => days), [7, 7]);
-  assert.equal(overduePostTabs(client, '2026-11-24').length, 1);
-  client.posts[0].title = 'Uzupełniono';
-  client.posts[1].publishDate = '';
+  assert.equal(scan('2026-11-24').reminders.length, 2);
+  client.publicationTabs[0].entries[0].done = true;
+  client.publicationTabs[0].entries.splice(1, 1);
   assert.equal(scan('2026-11-16').reminders.length, 0);
-  assert.equal(overduePostTabs(client, '2026-11-24').length, 0);
+});
+
+test('quarterly and annual checklists keep the original anchor and clamp short months', () => {
+  const quarterly = { ...monthly, startDate: '2025-08-31', frequency: 'quarterly', entries: [] };
+  assert.deepEqual(publicationEntriesForYear(quarterly, 2026).map(({ date }) => date), [
+    '2026-02-28', '2026-05-31', '2026-08-31', '2026-11-30',
+  ]);
+  const annual = { ...monthly, startDate: '2024-02-29', frequency: 'annual', entries: [] };
+  assert.equal(publicationEntriesForYear(annual, 2025)[0].date, '2025-02-28');
+  assert.equal(publicationEntriesForYear(annual, 2028)[0].date, '2028-02-29');
+  const changed = setPublicationDone(annual, '2025-02-28', '2025-02-28', true);
+  assert.equal(publicationEntriesForYear(changed, 2025)[0].done, true);
+  assert.equal(publicationEntriesForYear(setPublicationDone(changed, '2025-02-28', '2025-02-28', false), 2025)[0].done, false);
+});
+
+test('migration preserves completed slots, drafts, cleared slots and undated historical entries', () => {
+  const weekly = { ...monthly, frequency: 'weekly', startDate: '2026-01-03' };
+  const posts = [
+    publication('done', '2026-01-08', 'Gotowe', { slotDate: '2026-01-10' }),
+    publication('draft', '2026-01-17', 'Szkic', { status: 'scheduled' }),
+    publication('cleared', '2026-01-31', '', { slotDate: '2026-01-31' }),
+    publication('undated', '', 'Gotowe', { publicationYear: '2026' }),
+  ];
+  const [tab] = migratePublicationTabs([weekly], posts);
+  assert.deepEqual(tab.entries.map(({ date, done, year }) => [date, done, year]), [
+    ['2026-01-10', true, undefined], ['2026-01-17', false, undefined],
+    ['2026-01-31', false, undefined], ['', true, 2026],
+  ]);
+  const irregular = { ...monthly, frequency: 'irregular' };
+  const [manual] = migratePublicationTabs([irregular], [
+    publication('same-day-1', '2026-01-05', '', { status: 'scheduled' }),
+    publication('same-day-2', '2026-01-05', 'Gotowe'),
+  ]);
+  assert.deepEqual(publicationEntriesForYear(manual, 2026).map(({ done }) => done), [false, true]);
 });

@@ -2,13 +2,29 @@ export const LOGIN_PATH = '/firma/logowanie/';
 export const PANEL_HOME_PATH = '/firma/';
 export const CLIENT_PATH = '/firma/klienci/klient/';
 export const OWN_INVOICES_PATH = '/firma/moje-faktury/';
+export const PUBLICATIONS_PATH = '/firma/publikacje/';
+const publicationSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const sectionSlugs = new Map([
-  ['posts', 'posty'],
+  ['operations', 'operacje'],
   ['invoices', 'faktury'],
-  ['balance', 'rozrachunek'],
   ['compensation', 'wynagrodzenia'],
 ]);
+
+export function publicationPath(slug) {
+  return slug ? `${PUBLICATIONS_PATH}${slug}/` : PUBLICATIONS_PATH;
+}
+
+export function publicationSlug(name) {
+  return String(name || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+    .replace(/ł/g, 'l').replace(/[^a-z0-9]+/g, '-').slice(0, 80).replace(/^-|-$/g, '') || 'firma';
+}
+
+export function publicationSlugFromPath(pathname) {
+  if (!pathname.startsWith(PUBLICATIONS_PATH)) return null;
+  const slug = pathname.slice(PUBLICATIONS_PATH.length).replace(/\/$/, '');
+  return publicationSlugPattern.test(slug) ? slug : null;
+}
 
 export function clientPath(id, section = 'budget') {
   const query = new URLSearchParams({ id });
@@ -20,6 +36,13 @@ export function readPanelRoute(url) {
   const pathname = url.pathname.replace(/\/index\.html$/, '/');
   if (pathname === OWN_INVOICES_PATH) {
     return { path: OWN_INVOICES_PATH, firmId: null, section: 'my-invoices' };
+  }
+  const publicationSlug = publicationSlugFromPath(pathname);
+  if (publicationSlug) {
+    return { path: publicationPath(publicationSlug), firmId: null, section: 'publications', publicationSlug };
+  }
+  if (pathname === PUBLICATIONS_PATH || pathname === '/firma/publikacje') {
+    return { path: PUBLICATIONS_PATH, firmId: null, section: 'publications' };
   }
   const firmId = url.searchParams.get('id');
   if (pathname === CLIENT_PATH && firmId) {
@@ -51,6 +74,6 @@ export function legacyPanelDestination(pathname, firmId) {
   if (pathname === '/firma/faktury.html') {
     return firmId ? clientPath(firmId, 'invoices') : OWN_INVOICES_PATH;
   }
-  if (pathname === '/firma/portfel.html' && firmId) return clientPath(firmId, 'balance');
+  if (pathname === '/firma/portfel.html' && firmId) return clientPath(firmId);
   return PANEL_HOME_PATH;
 }

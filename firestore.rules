@@ -826,6 +826,20 @@ service cloud.firestore {
       }
     }
 
+    match /firmy_publications/index {
+      allow get: if isFirmyAdmin();
+      allow create, update: if isFirmyAdmin()
+        && request.resource.data.keys().hasOnly(['companies'])
+        && request.resource.data.companies is list;
+
+      match /companies/{clientId} {
+        allow get, list: if isFirmyAdmin();
+        allow create, update: if isFirmyAdmin()
+          && request.resource.data.keys().hasOnly(['tabs'])
+          && request.resource.data.tabs is list;
+      }
+    }
+
     match /stats_settings/{settingId} {
       allow get: if false;
       allow list: if false;

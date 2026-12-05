@@ -3,7 +3,7 @@ import {
   normalizeCompensationPayments,
   normalizeCompensationReminder,
   normalizeCompensationSchedule,
-} from './compensation-reminders.mjs?v=3';
+} from './compensation-reminders.mjs?v=4';
 import { normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { filterDeletedPostCollections, mergeDeletedPostTabs } from './post-state.mjs?v=1';
 import { normalizeBudgetSchedules } from './budget-schedule.mjs?v=1';
@@ -135,15 +135,6 @@ function defaultIssuer() {
   };
 }
 
-function defaultPostTabs(now = currentIso()) {
-  const today = now.slice(0, 10);
-  return [
-    { id: 'google-posts', name: 'Wpisy Google', frequency: 'monthly', startDate: today, createdAt: now, updatedAt: now },
-    { id: 'google-articles', name: 'Artykuly w Google', frequency: 'monthly', startDate: today, createdAt: now, updatedAt: now },
-    { id: 'social-media', name: 'Media spolecznosciowe', frequency: 'weekly', startDate: today, createdAt: now, updatedAt: now },
-  ];
-}
-
 export function createEmptyState() {
   return {
     version: 1,
@@ -159,8 +150,6 @@ export function createEmptyState() {
       activeTab: 'budget',
       activeMonthTab: 'overview',
       activeInvoiceTab: 'own',
-      activePostTabId: null,
-      postSearch: '',
     },
     createdAt: currentIso(),
     updatedAt: currentIso(),
@@ -175,10 +164,7 @@ function normalizeFirm(firm) {
   const now = currentIso();
   firm = {
     ...firm,
-    ...filterDeletedPostCollections({
-      ...firm,
-      postTabs: Array.isArray(firm.postTabs) ? firm.postTabs : defaultPostTabs(now),
-    }),
+    ...filterDeletedPostCollections(firm),
   };
   const months = Array.isArray(firm.months)
     ? firm.months
@@ -265,6 +251,13 @@ function normalizeFirm(firm) {
     walletEntries: ensureArray(firm.walletEntries).map((entry) => ({
       id: entry.id,
       type: entry.type || 'income',
+      ...(Array.isArray(entry.allocations) ? { allocations: entry.allocations.filter((item) =>
+        typeof item?.key === 'string' && Number.isSafeInteger(item.amountCents) && item.amountCents > 0) } : {}),
+      ...(Array.isArray(entry.selectedKeys) ? { selectedKeys: entry.selectedKeys.filter((key) => typeof key === 'string') } : {}),
+      ...(typeof entry.useCredit === 'boolean' ? { useCredit: entry.useCredit } : {}),
+      ...(Array.isArray(entry.creditUses) ? { creditUses: entry.creditUses.filter((use) =>
+        typeof use?.sourceId === 'string' && Number.isSafeInteger(use.amountCents) && use.amountCents > 0) } : {}),
+      ...(entry.source ? { source: entry.source } : {}),
       date: entry.date || now.slice(0, 10),
       period: entry.period || null,
       title: entry.title || '',
@@ -285,6 +278,7 @@ function normalizeFirm(firm) {
       dueDate: invoice.dueDate || null,
       status: invoice.status || 'issued',
       paidBy: invoice.paidBy || null,
+      ...(invoice.paymentMode ? { paymentMode: invoice.paymentMode } : {}),
       vatMode: invoice.vatMode || 'zw',
       title: invoice.title || '',
       buyerSnapshot: invoice.buyerSnapshot || null,
@@ -309,7 +303,7 @@ function normalizeFirm(firm) {
       amount: entry.amount === null || entry.amount === undefined ? null : Number(entry.amount || 0),
       meta: entry.meta && typeof entry.meta === 'object' ? entry.meta : {},
     })),
-    postTabs: (Array.isArray(firm.postTabs) ? firm.postTabs : defaultPostTabs(now)).map((tab) => ({
+    postTabs: firm.postTabs.map((tab) => ({
       id: tab.id || `post-tab-${now}`,
       name: tab.name || 'Nowa podzakladka',
       frequency: normalizePostFrequency(tab.frequency),

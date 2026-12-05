@@ -3,12 +3,10 @@ import {
   categoryLabel,
   currentMonthKey,
   formatCurrency,
-  getBudgetExpenses,
   getMonthRow,
-  monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=25';
+} from './logic.js?v=26';
 import {
   createEmptyState,
   loadState,
@@ -18,12 +16,8 @@ import {
   setSyncFirm,
   flushSync,
   syncFromCloud,
-} from './storage.js?v=38';
-import { getBudgetPlan, getBudgetSpent } from './budget-schedule.mjs?v=1';
-import { getCompensationReminderStatus, warsawDateKey } from './compensation-reminders.mjs?v=3';
-import { overduePostTabs as findOverduePostTabs } from './post-schedule.mjs?v=3';
-import { loadFirmPostCollections } from './post-storage.js?v=13';
-import { PANEL_HOME_PATH, OWN_INVOICES_PATH, clientPath, readPanelRoute } from './routes.mjs?v=2';
+} from './storage.js?v=40';
+import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, clientPath, readPanelRoute } from './routes.mjs?v=4';
 
 // --- Icons ---
 export function icon(name) {
@@ -194,70 +188,6 @@ export function getSettlementMeta(value) {
     badgeClass: 'is-positive',
     textClass: '',
   };
-}
-
-function countUnpaidInvoices(firm) {
-  return (firm.invoices || []).filter((invoice) => invoice.status !== 'cancelled' && !invoice.paidBy).length;
-}
-
-export function updateSectionAlerts(firm) {
-  const picker = document.querySelector('.section-picker');
-  if (!picker) return;
-  const overdueTabs = findOverduePostTabs(firm);
-  const overduePosts = overdueTabs.length;
-  const hasCompensationAlert = getCompensationReminderStatus(firm).hasAlert;
-  const description = [
-    overduePosts ? `Posty po terminie: ${overdueTabs.map((tab) => tab.name || 'Podzakładka bez nazwy').join(', ')}` : '',
-    hasCompensationAlert ? 'Zaległe płatności wynagrodzeń' : '',
-  ].filter(Boolean).join('. ');
-
-  picker.querySelector('option[value="posts"]').textContent = overduePosts ? `Posty (${overduePosts})` : 'Posty';
-  picker.querySelector('option[value="compensation"]').textContent = hasCompensationAlert ? 'Wynagrodzenia (!)' : 'Wynagrodzenia';
-  picker.querySelector('#sectionPickerAlerts').textContent = description;
-  picker.classList.toggle('has-alert', Boolean(description));
-  picker.title = description;
-}
-
-const postAlertRefreshes = new Map();
-const refreshedPostAlertFirms = new Set();
-
-function refreshPostAlertFromFirestore(state, firmId) {
-  if (!firmId || refreshedPostAlertFirms.has(firmId) || postAlertRefreshes.has(firmId)) return;
-  const firm = state.firms.find((item) => item.id === firmId);
-  if (!firm) return;
-
-  const { postTabs, posts: previousPosts } = firm;
-  const refresh = loadFirmPostCollections(firm)
-    .then(({ tabs, posts, deletedPostTabs, fallback }) => {
-      const currentFirm = state.firms.find((item) => item.id === firmId);
-      if (!currentFirm || currentFirm.postTabs !== postTabs || currentFirm.posts !== previousPosts) return;
-      currentFirm.postTabs = tabs;
-      currentFirm.posts = posts;
-      currentFirm.deletedPostTabs = deletedPostTabs;
-      if (fallback) currentFirm.postStorageFallback = true;
-      else delete currentFirm.postStorageFallback;
-      refreshedPostAlertFirms.add(firmId);
-      persistState(state);
-
-      if (state.ui.selectedFirmId !== firmId) return;
-      if (state.ui.activeTab === 'posts') return;
-      updateSectionAlerts(currentFirm);
-    })
-    .catch((error) => {
-      console.warn('Nie udało się odświeżyć statusu postów w nagłówku:', error);
-    })
-    .finally(() => postAlertRefreshes.delete(firmId));
-
-  postAlertRefreshes.set(firmId, refresh);
-}
-
-function firmContactSummary(firm) {
-  const parts = [
-    firm.nip ? `NIP ${firm.nip}` : '',
-    firm.email || '',
-    firm.phone || '',
-  ].filter(Boolean);
-  return parts.length ? parts.join(' · ') : 'Brak danych kontaktowych';
 }
 
 // --- Modal helpers ---
@@ -439,13 +369,18 @@ export function initSyncIndicator() {
 }
 
 // --- Breadcrumb ---
-export function updateTopbar(state, activeTab, { beforeSectionChange } = {}) {
+export function updateTopbar(state, activeTab) {
   const container = document.getElementById('topbarContent');
   if (!container) return;
 
   const firm = state.firms.find((item) => item.id === state.ui.selectedFirmId) || null;
   if (!firm || !state.ui.selectedFirmId) {
-    const showClients = activeTab !== 'my-invoices';
+    const showClients = activeTab === 'firms';
+    const sections = [
+      ['firms', 'Panel główny', PANEL_HOME_PATH],
+      ['publications', 'Publikacje', PUBLICATIONS_PATH],
+      ['my-invoices', 'Moje faktury', OWN_INVOICES_PATH],
+    ];
     container.innerHTML = `
       <div class="topbar-global-compact">
         <div class="topbar-title">
@@ -453,11 +388,12 @@ export function updateTopbar(state, activeTab, { beforeSectionChange } = {}) {
           <span>${state.firms.length} ${state.firms.length === 1 ? 'klient' : 'klientów'}</span>
         </div>
         <div class="tab-row">
-          <a class="tab-button ${showClients ? 'is-active' : ''}" href="${PANEL_HOME_PATH}" ${showClients ? 'aria-current="page"' : ''}>Panel główny</a>
-          <a class="tab-button ${showClients ? '' : 'is-active'}" href="${OWN_INVOICES_PATH}" ${showClients ? '' : 'aria-current="page"'}>Moje faktury</a>
+          ${sections.map(([section, label, href]) => `
+            <a class="tab-button ${activeTab === section ? 'is-active' : ''}" href="${href}" ${activeTab === section ? 'aria-current="page"' : ''}>${label}</a>
+          `).join('')}
         </div>
-        <button class="primary-button compact-button" type="button" data-action="add-firm">${icon('plus')}Dodaj firmę</button>
-        ${showClients ? `<button class="icon-button" type="button" data-action="logout" aria-label="Wyloguj się" title="Wyloguj się">
+        ${showClients || activeTab === 'my-invoices' ? `<button class="primary-button compact-button" type="button" data-action="add-firm">${icon('plus')}Dodaj firmę</button>` : ''}
+        ${activeTab !== 'my-invoices' ? `<button class="icon-button" type="button" data-action="logout" aria-label="Wyloguj się" title="Wyloguj się">
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17v3H4V4h6v3m-2 5h12m-4-4 4 4-4 4" /></svg>
         </button>` : ''}
       </div>
@@ -465,171 +401,51 @@ export function updateTopbar(state, activeTab, { beforeSectionChange } = {}) {
     return;
   }
 
-  // Ustaw ID firmy dla wskaźnika synchronizacji
   setSyncFirm(firm.id);
-
-  const { ledger, selectedMonth } = ensureSelectedMonth(firm, state);
-  const today = warsawDateKey();
-  const year = Number(today.slice(0, 4));
-  const { schedule, activePeriod, annualAmountCents } = getBudgetPlan(firm, year, today);
-  const expenses = getBudgetExpenses(firm, year);
-  const periodSpent = activePeriod ? getBudgetSpent(expenses, activePeriod) : 0;
-  const periodBalance = activePeriod ? activePeriod.amountCents - periodSpent : null;
-  const annualSpent = getBudgetSpent(expenses);
-  const annualBalance = annualAmountCents - annualSpent;
-  const annualIsUsed = schedule?.frequency === 'annual' && annualSpent > 0 && annualBalance <= 0;
-  const { totalUnpaidOwnInvoices, totalOutstandingCompensation } = ledger.totals;
-  const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
-  const firmOptions = state.firms.map((item) => `
-    <option value="${escapeHtml(item.id)}" ${item.id === firm.id ? 'selected' : ''}>${escapeHtml(firmDisplayName(item) || item.name || 'Firma bez nazwy')}</option>
-  `).join('');
-  const sections = [
-    ['budget', 'Budżet'],
-    ['posts', 'Posty'],
-    ['invoices', 'Faktury'],
-    ['balance', 'Rozrachunek'],
-    ['compensation', 'Wynagrodzenia'],
-  ];
-
-  container.innerHTML = `
-    <div class="topbar-compact">
-      <div class="topbar-nav">
-        <a class="tab-button panel-home-link" href="${PANEL_HOME_PATH}" data-panel-section="firms">${icon('arrowLeft')}Panel główny</a>
-        <label class="firm-picker">
-          <span>Klient</span>
-          <select data-action="select-firm-dropdown" aria-label="Wybierz klienta">
-            ${firmOptions}
-          </select>
-        </label>
-        <label class="firm-picker section-picker">
-          <select aria-label="Zakładka klienta" aria-describedby="sectionPickerAlerts">
-            ${sections.map(([section, label]) => `<option value="${section}" ${activeTab === section ? 'selected' : ''}>${label}</option>`).join('')}
-          </select>
-          <span id="sectionPickerAlerts"></span>
-        </label>
-      </div>
-      <div class="topbar-spacer"></div>
-      <div class="topbar-metrics">
-        <div class="do-wydania-badge budget-badge">
-          ${schedule?.frequency === 'annual' ? '' : `
-            <div class="budget-badge-row ${periodSpent > 0 && periodBalance <= 0 ? 'is-used' : ''}">
-              <span class="do-wydania-label">Budżet okres</span>
-              <strong class="do-wydania-value">${periodBalance === null ? '—' : formatCurrency(periodBalance / 100)}</strong>
-            </div>`}
-          <div class="budget-badge-row ${annualIsUsed ? 'is-used' : ''}">
-            <span class="do-wydania-label">Budżet rok</span>
-            <strong class="do-wydania-value">${formatCurrency(annualBalance / 100)}</strong>
-          </div>
-        </div>
-        <div class="saldo-badge receivables-badge">
-          <div class="receivables-badge-row ${totalUnpaidOwnInvoices > 0 ? 'is-due' : ''}">
-            <span class="saldo-label">Nieopłacone faktury</span>
-            <strong class="saldo-value">${formatCurrency(totalUnpaidOwnInvoices)}</strong>
-          </div>
-          <div class="receivables-badge-row ${totalOutstandingCompensation > 0 ? 'is-due' : ''}">
-            <span class="saldo-label">Nieopłacone wynagrodzenie</span>
-            <strong class="saldo-value">${formatCurrency(totalOutstandingCompensation)}</strong>
-          </div>
-          <div class="receivables-badge-row ${settlement.badgeClass === 'is-negative' ? 'is-due' : ''}">
-            <span class="saldo-label">${settlement.shortLabel}</span>
-            <strong class="saldo-value">${formatCurrency(settlement.amount)}</strong>
-          </div>
-        </div>
-      </div>
-      <div class="topbar-controls">
-        ${renderSyncIndicator()}
-        ${activeTab !== 'budget' && ledger.rows.length > 0 ? `
-        <div class="month-picker">
-          <select data-action="select-month-dropdown" aria-label="Wybierz miesiąc">
-            <option value="__all__" ${selectedMonth === '__all__' ? 'selected' : ''}>Razem</option>
-            <option value="__year__" ${selectedMonth === '__year__' ? 'selected' : ''}>Ten rok</option>
-            <option value="__quarter__" ${selectedMonth === '__quarter__' ? 'selected' : ''}>Ten kwartał</option>
-            <option disabled class="month-separator">───</option>
-            ${ledger.rows.map((row) => `
-              <option value="${row.month}" ${row.month === selectedMonth ? 'selected' : ''}>
-                ${row.label}
-              </option>
-            `).join('')}
-            <option disabled class="month-separator">───</option>
-          </select>
-        </div>
-      ` : ''}
-      </div>
-    </div>
-  `;
-  updateSectionAlerts(firm);
-  const sectionPicker = container.querySelector('.section-picker select');
-  sectionPicker.addEventListener('change', async () => {
-    const section = sectionPicker.value;
-    if (section === activeTab) return;
-    try {
-      await beforeSectionChange?.();
-    } finally {
-      navigateTo(section, firm.id);
-    }
-  });
-  if (activeTab !== 'posts') refreshPostAlertFromFirestore(state, firm.id);
+  const tabLink = (section, label) => {
+    const active = section === 'operations' ? activeTab === section : activeTab !== 'operations';
+    return `<a class="tab-button ${active ? 'is-active' : ''}" href="${escapeHtml(clientPath(firm.id, section))}"
+      ${active ? 'aria-current="page"' : ''}>${label}</a>`;
+  };
+  container.innerHTML = `<nav class="finance-nav" aria-label="Panel klienta">
+    <a class="icon-button" href="${PANEL_HOME_PATH}" aria-label="Powrót do panelu głównego">${icon('arrowLeft')}</a>
+    <select class="finance-picker" data-action="select-firm-dropdown" aria-label="Wybierz firmę">
+      ${state.firms.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === firm.id ? 'selected' : ''}>${escapeHtml(firmDisplayName(item))}</option>`).join('')}
+    </select>
+    <div class="tab-row">${tabLink('budget', 'Finanse')}${tabLink('operations', 'Operacje')}</div>
+    ${renderSyncIndicator()}
+  </nav>`;
 }
 
 // --- Firm List (shared by the company pages) ---
 export function renderFirmList(state) {
-  const totalUnpaid = state.firms.reduce((acc, firm) => acc + countUnpaidInvoices(firm), 0);
   return `
     <div class="firm-list-page">
       <div class="list-page-head">
-        <div>
-          <h1>Klienci</h1>
-          <p class="list-page-lead">Wybierz klienta, żeby przejść do budżetów, faktur, rozrachunku i postów.</p>
-        </div>
-        <div class="list-summary">
-          <span><strong>${state.firms.length}</strong> klientów</span>
-          <span>${totalUnpaid > 0 ? `<strong>${totalUnpaid}</strong> faktur do opłacenia` : 'Brak zaległych faktur'}</span>
-        </div>
+        <h1>Klienci</h1>
       </div>
 
       ${state.firms.length === 0 ? `
         <div class="empty-block">
-          <p>Dodaj pierwszą firmę i zacznij od miesiąca, salda albo faktury.</p>
+          <p>Brak klientów.</p>
           <button class="primary-button" type="button" data-action="add-firm">Dodaj firmę</button>
         </div>
       ` : `
-        <div class="firm-grid">
+        <ul class="client-list">
           ${state.firms.map((firm) => {
-            const ledger = calculateFirmLedger(firm);
-            const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
-            const unpaidCount = countUnpaidInvoices(firm);
-            const latestMonth = ledger.rows[0]?.label || 'Brak miesięcy';
+            const { totals } = calculateFirmLedger(firm);
+            const amountDue = totals.amountDue;
             return `
-            <div class="firm-card tile-card">
-              <div class="tile-card-top">
-                <div class="firm-title-group">
-                  <a class="firm-title firm-card-link" href="${escapeHtml(clientPath(firm.id))}">${escapeHtml(firmDisplayName(firm))}</a>
-                  ${firm.notes ? `<span class="firm-notes">${escapeHtml(firm.notes)}</span>` : ''}
-                </div>
-                <span class="firm-card-actions">
-                  <button class="icon-button" type="button" data-action="edit-firm-from-list" data-id="${escapeHtml(firm.id)}" aria-label="Edytuj">
-                    ${icon('edit')}
-                  </button>
-                  <button class="icon-button tone-danger" type="button" data-action="delete-firm-from-list" data-id="${escapeHtml(firm.id)}" aria-label="Usuń">
-                    ${icon('trash')}
-                  </button>
-                </span>
-              </div>
-              <div class="firm-contact-line">
-                <span>${escapeHtml(firmContactSummary(firm))}</span>
-              </div>
-              <div class="firm-card-metrics">
-                <span><strong>${ledger.rows.length}</strong> okresów</span>
-                <span>${unpaidCount > 0 ? `<strong>${unpaidCount}</strong> faktur do opłacenia` : 'Brak zaległych faktur'}</span>
-                <span>${escapeHtml(latestMonth)}</span>
-              </div>
-              <div class="tile-card-balance ${settlement.badgeClass}">
-                <span class="balance-label">${settlement.shortLabel}</span>
-                <strong class="balance-value">${formatCurrency(settlement.amount)}</strong>
-              </div>
-            </div>
-          `}).join('')}
-        </div>
+              <li>
+                <a class="client-list-row" href="${escapeHtml(clientPath(firm.id))}">
+                  <strong class="client-list-name">${escapeHtml(firmDisplayName(firm))}</strong>
+                  ${amountDue > 0
+                    ? `<span class="client-list-status tone-rose">${formatCurrency(amountDue)}</span>`
+                    : '<span class="client-list-status tone-mint">Klient rozliczony</span>'}
+                </a>
+              </li>`;
+          }).join('')}
+        </ul>
       `}
 
       <button class="fab-button" type="button" data-action="add-firm" aria-label="Dodaj firmę">
@@ -679,8 +495,6 @@ export function restoreContext(state) {
   const sameFirm = firmId && firmId === sessionStorage.getItem('ijanicki_firma_activeFirm');
   if (!sameFirm) {
     state.ui.activeMonthTab = 'overview';
-    state.ui.activePostTabId = null;
-    state.ui.postSearch = '';
   }
   state.ui.selectedFirmId = firmId;
   state.ui.selectedMonth = (sameFirm && sessionStorage.getItem('ijanicki_firma_activeMonth')) || '__all__';
@@ -691,10 +505,10 @@ export function setPanelTitle(activeTab, firm) {
   const labels = {
     firms: 'Panel główny',
     'my-invoices': 'Moje faktury',
-    budget: 'Budżet',
-    posts: 'Posty',
+    budget: 'Finanse',
+    operations: 'Operacje',
+    publications: 'Publikacje',
     invoices: 'Faktury',
-    balance: 'Rozrachunek',
     compensation: 'Wynagrodzenia',
   };
   document.title = [labels[activeTab], firm && firmDisplayName(firm), 'Firma'].filter(Boolean).join(' — ');

@@ -32,6 +32,9 @@
       { "source": "/oferta/miekinia-lutynia", "destination": "/lokalizacje/miekinia-lutynia/", "type": 301 },
       { "source": "/oferta/miekinia-lutynia/", "destination": "/lokalizacje/miekinia-lutynia/", "type": 301 }
     ],
+    "rewrites": [
+      { "source": "/firma/publikacje/**", "destination": "/firma/publikacje/index.html" }
+    ],
     "headers": [
       {
         "source": "firmy/**/*.@(js|css)",

@@ -1,9 +1,8 @@
 import { pathToFileURL } from 'node:url';
-import { getCompensationReminderStatus } from '../firma/compensation-reminders.mjs';
+import { receivables } from '../firma/receivables.mjs';
 import { calculateFirmLedger, formatCurrency } from '../firma/logic.js';
 import { postTodayKey as warsawTodayKey } from '../firma/post-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
-import { filterDeletedPostCollections, mergeDeletedPostTabs, mergePostRecords } from '../firma/post-state.mjs';
 import { requestJson } from './firma-reminder-request.mjs';
 
 const FIREBASE_API_KEY = (process.env.FIREBASE_API_KEY || 'AIzaSyDnBGZh-HSHx2gqFm78S7p86coHk25u0xc').trim();
@@ -73,13 +72,14 @@ export function findCompensationReminders(firms, today) {
   const reminderKey = `compensation-weekly:${today}`;
   return firms.flatMap((firm) => {
     if (firm.compensationReminderKeys?.includes(reminderKey)) return [];
-    const { overdueItems, overdueTotalCents } = getCompensationReminderStatus(firm, today);
+    const overdueItems = receivables(firm, today).outstanding.filter((row) => row.type === 'salary' && row.date < today);
+    const overdueTotalCents = overdueItems.reduce((sum, row) => sum + row.remainingCents, 0);
     return overdueItems.length ? [{
       firm,
       reminderKey,
       overdueCount: overdueItems.length,
       overdueTotalCents,
-      oldestDueDate: overdueItems[0].dueDate,
+      oldestDueDate: overdueItems[0].date,
     }] : [];
   });
 }
@@ -89,7 +89,7 @@ export function findSettlementReminders(firms, today) {
   const reminderKey = `settlement-weekly:${today}`;
   return firms.flatMap((firm) => {
     if (firm.settlementReminderKeys?.includes(reminderKey)) return [];
-    const amountDue = calculateFirmLedger(firm, today).totals.totalSettlementNet;
+    const amountDue = calculateFirmLedger(firm, today).totals.amountDue;
     return amountDue > 0 ? [{ firm, amountDue, reminderKey }] : [];
   });
 }
@@ -244,14 +244,8 @@ async function getFirmDoc(idToken, firmId) {
   return data ? fromFirestoreFields(data.fields || {}) : {};
 }
 
-async function loadFirmPostCollections(idToken, firm) {
-  const [firmDoc, tabs, posts] = await Promise.all([
-    getFirmDoc(idToken, firm.id),
-    listDocs(idToken, `firmy_clients/${firm.id}/post_tabs`),
-    listDocs(idToken, `firmy_clients/${firm.id}/posts`),
-  ]);
-  const firmDocTabs = Array.isArray(firmDoc.postTabs) ? firmDoc.postTabs : [];
-  const firmDocPosts = Array.isArray(firmDoc.posts) ? firmDoc.posts : [];
+async function loadFirmReminderKeys(idToken, firm) {
+  const firmDoc = await getFirmDoc(idToken, firm.id);
   return {
     ...firm,
     postReminderKeys: Array.isArray(firmDoc.postReminderKeys) ? firmDoc.postReminderKeys : [],
@@ -262,11 +256,6 @@ async function loadFirmPostCollections(idToken, firm) {
       ? firmDoc.compensationReminderKeys
       : (firm.compensationReminderKeys || []),
     settlementReminderKeys: Array.isArray(firmDoc.settlementReminderKeys) ? firmDoc.settlementReminderKeys : [],
-    ...filterDeletedPostCollections({
-      deletedPostTabs: mergeDeletedPostTabs(firm, firmDoc),
-      postTabs: mergePostRecords(tabs, Array.isArray(firm.postTabs) ? firm.postTabs : firmDocTabs),
-      posts: mergePostRecords(posts, Array.isArray(firm.posts) ? firm.posts : firmDocPosts),
-    }),
   };
 }
 
@@ -505,7 +494,7 @@ async function main() {
       'GitHub Actions requires Firebase service-account auth for Firestore post reminders.',
       'Add repository secret FIREBASE_SERVICE_ACCOUNT_JSON with the full service account JSON,',
       'or FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 with the base64-encoded JSON.',
-      'Anonymous Firebase auth cannot read firmy_clients/*/posts under current Firestore rules.',
+      'Publication schedules require admin access to Firestore.',
     ].join(' '));
   }
 
@@ -516,9 +505,15 @@ async function main() {
   }
 
   const state = await loadState(auth.idToken);
-  const firms = await Promise.all((state.firms || []).map((firm) => loadFirmPostCollections(auth.idToken, firm)));
+  const [firms, publications] = await Promise.all([
+    Promise.all((state.firms || []).map((firm) => loadFirmReminderKeys(auth.idToken, firm))),
+    listDocs(auth.idToken, 'firmy_publications/index/companies'),
+  ]);
+  const tabsByFirm = new Map(publications.map(({ id, tabs }) => [id, tabs]));
+  const publicationFirms = firms.filter(({ id }) => tabsByFirm.get(id)?.length)
+    .map((firm) => ({ ...firm, publicationTabs: tabsByFirm.get(firm.id) }));
   const today = warsawTodayKey();
-  const postDigest = getPostReminderDigest(firms, today);
+  const postDigest = getPostReminderDigest(publicationFirms, today);
   const domainReminders = findDomainExpiryReminders({ firms });
   const compensationReminders = findCompensationReminders(firms, today);
   const settlementReminders = findSettlementReminders(firms, today);

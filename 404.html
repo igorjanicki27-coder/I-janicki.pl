@@ -6,6 +6,11 @@
   <meta name="robots" content="noindex">
   <meta name="theme-color" content="#0b0e13">
   <title>404 — Nie znaleziono strony | i-JANICKI</title>
+  <script type="module">
+    import { PUBLICATIONS_PATH, publicationSlugFromPath } from '/firma/routes.mjs?v=4';
+    const slug = publicationSlugFromPath(location.pathname);
+    if (slug) location.replace(PUBLICATIONS_PATH + '?' + new URLSearchParams({ firma: slug }));
+  </script>
   <script>
     try {
       if (localStorage.getItem('ijanek_theme') === 'light') {

@@ -155,17 +155,31 @@ test('permission fallback preserves local deletion and an intentionally empty li
   assert.deepEqual(plain(loaded.posts), []);
 });
 
-test('empty legacy arrays stay empty; first-use defaults and undeleted legacy migration still work', async () => {
+test('new companies have no legacy tabs and the old writer still accepts legacy records', async () => {
   const f = await fixture();
   const empty = await f.posts.loadFirmPostCollections({ id: 'empty', postTabs: [], posts: [] });
   assert.deepEqual(plain(empty.tabs), []);
   const newState = f.storage.normalizeState({ firms: [{ id: 'new' }] });
-  assert.equal(newState.firms[0].postTabs.length, 3);
-  const defaults = await f.posts.loadFirmPostCollections(newState.firms[0]);
-  assert.equal(defaults.tabs.length, 3);
+  assert.equal(newState.firms[0].postTabs.length, 0);
+  const defaults = await f.posts.loadFirmPostCollections(newState.firms[0], { readOnly: true });
+  assert.equal(defaults.tabs.length, 0);
   const legacy = await f.posts.loadFirmPostCollections(firm());
   assert.equal(legacy.tabs.length, 2);
   assert.equal(legacy.posts.length, 2);
+});
+
+test('publication migration reads cloud and embedded records without writing legacy data', async () => {
+  const f = await fixture();
+  const client = firm();
+  const path = `firmy_clients/${client.id}`;
+  f.documents.set(path, { deletedPostTabs: { 'google-posts': true }, postTabs: [{ id: 'embedded' }] });
+  f.documents.set(`${path}/posts/in-cloud`, { tabId: 'custom' });
+  const loaded = await f.posts.loadFirmPostCollections(client, { readOnly: true });
+  assert.deepEqual(plain(loaded.tabs.map(({ id }) => id)), ['custom', 'embedded']);
+  assert.deepEqual(plain(loaded.posts.map(({ id }) => id)), ['in-cloud', 'retained-post']);
+  assert.equal(f.documents.size, 2);
+  f.denyPermission();
+  await assert.rejects(f.posts.loadFirmPostCollections(client, { readOnly: true }), /permission-denied/);
 });
 
 test('reminder data filtering preserves unrelated tabs and posts', () => {

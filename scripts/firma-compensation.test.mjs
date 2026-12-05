@@ -125,17 +125,18 @@ test('the header separates receivables while the Monday digest shows only positi
   const { totals } = calculateFirmLedger(firm, today);
   assert.equal(totals.totalUnpaidOwnInvoices, 300);
   assert.equal(totals.totalOutstandingCompensation, 160);
-  assert.equal(totals.totalSettlementNet, 510);
+  assert.equal(totals.refundDue, 0);
+  assert.equal(totals.amountDue, 460);
 
   const sameWeek = { ...firm, name: 'Już wysłane', settlementReminderKeys: ['settlement-weekly:2026-12-07'] };
-  const zeroBalance = { ...firm, name: 'Wyzerowany', walletEntries: [{ date: '2026-12-01', type: 'income', amount: 610 }] };
-  const overpaid = { ...firm, name: 'Nadpłacony', walletEntries: [{ date: '2026-12-01', type: 'income', amount: 615 }] };
+  const zeroBalance = { invoices: [firm.invoices.at(-1)], name: 'Wyzerowany', walletEntries: [{ date: '2026-12-01', type: 'income', amount: 610 }] };
+  const overpaid = { ...zeroBalance, name: 'Nadpłacony', walletEntries: [{ date: '2026-12-01', type: 'income', amount: 615 }] };
   const firms = [firm, sameWeek, zeroBalance, overpaid];
   assert.deepEqual(findSettlementReminders(firms, '2026-12-08'), []);
   const reminders = findSettlementReminders(firms, today);
-  assert.deepEqual(reminders.map(({ firm, amountDue }) => [firm.name, amountDue]), [['Klient z należnością', 510]]);
+  assert.deepEqual(reminders.map(({ firm, amountDue }) => [firm.name, amountDue]), [['Klient z należnością', 460]]);
   const digest = buildReminderDigest({ reminders: [] }, [], findCompensationReminders([firm], today), today, reminders);
-  assert.ok(digest.includes(`Klient z należnością — do zapłaty: ${formatCurrency(510)}`));
+  assert.ok(digest.includes(`Klient z należnością — do zapłaty: ${formatCurrency(460)}`));
   assert.ok(digest.includes('Zaległe wynagrodzenia:'));
   assert.doesNotMatch(digest, /Wyzerowany|Nadpłacony|Już wysłane/);
 });
@@ -154,5 +155,5 @@ test('the reminder calculates the same balance for legacy records before and aft
     balanceEntries: firm.payments,
     walletEntries: [{ ...firm.walletEntries[0], type: 'income' }],
   };
-  assert.deepEqual(findSettlementReminders([firm, saved], '2026-12-07').map(({ amountDue }) => amountDue), [70, 70]);
+  assert.deepEqual(findSettlementReminders([firm, saved], '2026-12-07').map(({ amountDue }) => amountDue), [100, 100]);
 });

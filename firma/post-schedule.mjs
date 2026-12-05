@@ -21,12 +21,12 @@ export function postDaysBetween(from, to) {
   return (Date.parse(to) - Date.parse(from)) / DAY;
 }
 
-function* scheduledDates(tab, from, through) {
+export function* scheduledDates(tab, from, through) {
   const { startDate } = tab;
   const frequency = normalizePostFrequency(tab.frequency);
   if (!isPostDate(startDate) || startDate > through || frequency === 'irregular') return;
 
-  if (frequency !== 'monthly') {
+  if (frequency === 'weekly' || frequency === 'biweekly') {
     const step = frequency === 'weekly' ? 7 : 14;
     const firstOffset = Math.max(0, Math.ceil(postDaysBetween(startDate, from) / step)) * step;
     for (let time = Date.parse(startDate) + firstOffset * DAY; time <= Date.parse(through); time += step * DAY) {
@@ -35,14 +35,20 @@ function* scheduledDates(tab, from, through) {
     return;
   }
 
-  const month = new Date(`${(startDate > from ? startDate : from).slice(0, 7)}-01`);
+  const firstDay = startDate > from ? startDate : from;
+  const interval = frequency === 'annual' ? 12 : frequency === 'quarterly' ? 3 : 1;
+  const month = new Date(`${startDate.slice(0, 7)}-01`);
+  const fromMonth = new Date(`${firstDay.slice(0, 7)}-01`);
+  const monthOffset = (fromMonth.getUTCFullYear() - month.getUTCFullYear()) * 12
+    + fromMonth.getUTCMonth() - month.getUTCMonth();
+  month.setUTCMonth(month.getUTCMonth() + Math.ceil(monthOffset / interval) * interval);
   const day = Number(startDate.slice(8));
   while (+month <= Date.parse(through)) {
     const monthKey = dateKey(month).slice(0, 7);
-    month.setUTCMonth(month.getUTCMonth() + 1);
-    const daysInMonth = new Date(+month - DAY).getUTCDate();
+    const daysInMonth = new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() + 1, 0)).getUTCDate();
     const dueDate = `${monthKey}-${String(Math.min(day, daysInMonth)).padStart(2, '0')}`;
-    if (dueDate >= from && dueDate <= through) yield dueDate;
+    if (dueDate >= firstDay && dueDate <= through) yield dueDate;
+    month.setUTCMonth(month.getUTCMonth() + interval);
   }
 }
 
@@ -50,7 +56,7 @@ export function postSlots(tab, posts, from, through) {
   const months = new Map();
   const end = new Date(`${through.slice(0, 7)}-01`);
   end.setUTCMonth(end.getUTCMonth() + 1);
-  const endOfMonth = dateKey(new Date(+end - DAY));
+  const endOfMonth = through.startsWith('9999-12') ? '9999-12-31' : dateKey(new Date(+end - DAY));
   for (const date of scheduledDates(tab, `${from.slice(0, 7)}-01`, endOfMonth)) {
     const month = date.slice(0, 7);
     if (!months.has(month)) months.set(month, []);

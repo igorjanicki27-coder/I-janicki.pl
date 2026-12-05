@@ -1,4 +1,5 @@
 const FREQUENCIES = {
+  once: { months: 1 },
   weekly: { days: 7 },
   biweekly: { days: 14 },
   monthly: { months: 1 },
@@ -8,6 +9,7 @@ const FREQUENCIES = {
 };
 
 export const COMPENSATION_FREQUENCY_OPTIONS = [
+  { value: 'once', label: 'Pojedynczy miesiąc' },
   { value: 'weekly', label: 'Co tydzień' },
   { value: 'biweekly', label: 'Co 2 tygodnie' },
   { value: 'monthly', label: 'Co miesiąc' },
@@ -56,6 +58,37 @@ export function warsawDateKey(now = new Date()) {
   }).formatToParts(now);
   const values = Object.fromEntries(parts.map((part) => [part.type, part.value]));
   return `${values.year}-${values.month}-${values.day}`;
+}
+
+// ISO weeks start on Monday. The week containing 4 January belongs to the new year.
+export function compensationWeekKey(day) {
+  const thursday = parseDateKey(day);
+  if (!thursday) return '';
+  thursday.setUTCDate(thursday.getUTCDate() + 3 - (thursday.getUTCDay() + 6) % 7);
+  const year = thursday.getUTCFullYear();
+  const week = Math.floor((thursday - Date.UTC(year, 0, 1)) / (7 * 86400000)) + 1;
+  return `${year}-W${String(week).padStart(2, '0')}`;
+}
+
+function periodStart(frequency, key) {
+  if (!/^[1-9]\d{3}/.test(key) || Number(key.slice(0, 4)) > 9998) return '';
+  if (frequency === 'weekly' && /^\d{4}-W\d{2}$/.test(key)) {
+    const january4 = parseDateKey(key.slice(0, 4) + '-01-04');
+    const monday = addDaysFromStart(dateKey(january4), (Number(key.slice(6)) - 1) * 7 - (january4.getUTCDay() + 6) % 7);
+    return compensationWeekKey(monday) === key ? monday : '';
+  }
+  if (frequency === 'quarterly' && /^\d{4}-Q[1-4]$/.test(key)) {
+    return key.slice(0, 4) + '-' + String(Number(key.slice(6)) * 3 - 2).padStart(2, '0') + '-01';
+  }
+  return /^\d{4}-(0[1-9]|1[0-2])$/.test(key) && ['monthly', 'annual'].includes(frequency) ? key + '-01' : '';
+}
+
+export function compensationPeriodRange(frequency, first, last = first) {
+  const startDate = periodStart(frequency, first);
+  const lastStart = periodStart(frequency, last);
+  if (!startDate || !lastStart || lastStart < startDate || (frequency === 'annual' && first !== last)) return null;
+  const next = recurrenceDate(lastStart, frequency, 1);
+  return { startDate, endDate: addDaysFromStart(next, -1) };
 }
 
 export function compensationFrequencyLabel(value) {
@@ -109,7 +142,9 @@ export function normalizeCompensationSchedule(input) {
     const anchorDate = anchor ? dateKey(anchor) : startDate;
     const hasAnchor = anchorDate < startDate
       && recurrenceDate(anchorDate, frequency, recurrenceIndex(anchorDate, startDate, frequency)) === startDate;
-    termsByDate.set(startDate, { startDate, frequency, amountCents, ...(hasAnchor ? { anchorDate } : {}) });
+    const end = parseDateKey(terms.endDate);
+    const endDate = end && dateKey(end) >= startDate ? dateKey(end) : null;
+    termsByDate.set(startDate, { startDate, frequency, amountCents, ...(endDate ? { endDate } : {}), ...(hasAnchor ? { anchorDate } : {}) });
   }
   return [...termsByDate.values()].sort((a, b) => a.startDate.localeCompare(b.startDate));
 }
@@ -149,31 +184,37 @@ export function getCompensationPayments(firm, throughDate = warsawDateKey(), upc
   const payments = [];
 
   for (const [phase, terms] of schedule.entries()) {
-    const nextStartDate = schedule[phase + 1]?.startDate;
+    // Historical open-ended phases ended when the next historical phase began.
+    // New finite schedules can coexist with them without cutting off later payments.
+    const nextStartDate = terms.endDate ? null : schedule.slice(phase + 1).find((item) => !item.endDate)?.startDate;
+    let future = 0;
     const anchorDate = terms.anchorDate || terms.startDate;
     const firstIndex = recurrenceIndex(anchorDate, terms.startDate, terms.frequency);
     for (let index = firstIndex; ; index += 1) {
       const dueDate = recurrenceDate(anchorDate, terms.frequency, index);
-      if (!dueDate || (nextStartDate && dueDate >= nextStartDate)) break;
+      if (!dueDate || (nextStartDate && dueDate >= nextStartDate) || (terms.endDate && dueDate > terms.endDate)) break;
       if (dueDate > throughDate) {
-        if (upcomingCount === 0) return payments;
-        upcomingCount -= 1;
+        if (future >= upcomingCount) break;
+        future++;
       }
       const override = overrides[dueDate];
       const amountCents = override?.amountCents ?? terms.amountCents;
       payments.push({
         dueDate,
         period: dueDate.slice(0, 7),
+        scheduleStart: terms.startDate,
         frequency: terms.frequency,
         amountCents,
         defaultAmountCents: terms.amountCents,
         paid: override?.paid === true,
         overdue: dueDate < throughDate && !override?.paid && amountCents > 0,
       });
+      if (terms.frequency === 'once') break;
     }
   }
-
-  return payments;
+  payments.sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const firstFuture = payments.findIndex((payment) => payment.dueDate > throughDate);
+  return firstFuture < 0 ? payments : payments.slice(0, firstFuture + upcomingCount);
 }
 
 // Exact dates take precedence. Match by accounting month only when one entry and one term remain.

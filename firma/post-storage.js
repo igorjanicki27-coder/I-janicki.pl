@@ -92,26 +92,34 @@ function fallbackPostCollections(firm) {
   };
 }
 
-async function loadCollection(pathSegments) {
+function requireCurrentSnapshot(snapshot) {
+  if (snapshot.metadata?.fromCache) throw new Error('Połącz się z Firestore, aby przenieść dotychczasowe publikacje.');
+}
+
+async function loadCollection(pathSegments, requireCurrent = false) {
   const snap = await getDocs(collection(db, ...pathSegments));
+  if (requireCurrent) requireCurrentSnapshot(snap);
   return snap.docs.map((item) => ({ id: item.id, ...item.data() }));
 }
 
-export async function loadFirmPostCollections(firm) {
+export async function loadFirmPostCollections(firm, { readOnly = false } = {}) {
   await ensureFirmyAdminSession();
 
   let tabs;
   let posts;
+  let storedFirm;
   let deletedPostTabs = mergeDeletedPostTabs(firm);
   try {
-    const firmDoc = await getDoc(doc(db, 'firmy_clients', firm.id));
-    deletedPostTabs = mergeDeletedPostTabs(firm, firmDoc.data());
-    tabs = (await loadCollection(['firmy_clients', firm.id, 'post_tabs']))
+    const snapshot = await getDoc(doc(db, 'firmy_clients', firm.id));
+    if (readOnly) requireCurrentSnapshot(snapshot);
+    storedFirm = snapshot.data();
+    deletedPostTabs = mergeDeletedPostTabs(firm, storedFirm);
+    tabs = (await loadCollection(['firmy_clients', firm.id, 'post_tabs'], readOnly))
       .map((tab) => normalizeTab({ ...tab, firmId: firm.id }));
-    posts = (await loadCollection(['firmy_clients', firm.id, 'posts']))
+    posts = (await loadCollection(['firmy_clients', firm.id, 'posts'], readOnly))
       .map((post) => normalizePost({ ...post, firmId: firm.id }));
   } catch (error) {
-    if (isPermissionError(error)) {
+    if (!readOnly && isPermissionError(error)) {
       console.info('Brak uprawnień do subkolekcji postów. Używam danych lokalnych.', error);
       return fallbackPostCollections({ ...firm, deletedPostTabs });
     }
@@ -127,6 +135,16 @@ export async function loadFirmPostCollections(firm) {
   const legacyPosts = legacy.posts;
   const normalizedLegacyTabs = legacyTabs.map((tab) => normalizeTab({ ...tab, firmId: firm.id }));
   const normalizedLegacyPosts = legacyPosts.map((post) => normalizePost({ ...post, firmId: firm.id }));
+
+  if (readOnly) {
+    const embedded = filterDeletedPostCollections({ ...storedFirm, deletedPostTabs });
+    return {
+      tabs: mergePostRecords(mergePostRecords(tabs, normalizedLegacyTabs),
+        embedded.postTabs.map((tab) => normalizeTab({ ...tab, firmId: firm.id }))),
+      posts: mergePostRecords(mergePostRecords(posts, normalizedLegacyPosts),
+        embedded.posts.map((post) => normalizePost({ ...post, firmId: firm.id }))),
+    };
+  }
 
   const tabIds = new Set(tabs.map(({ id }) => id));
   const postIds = new Set(posts.map(({ id }) => id));
