@@ -193,6 +193,7 @@ function normalizeFirm(firm) {
     id: firm.id,
     name: firm.name || '',
     displayName: firm.displayName || '',
+    isOwnFirm: firm.isOwnFirm === true,
     nip: firm.nip || '',
     address1,
     address2,

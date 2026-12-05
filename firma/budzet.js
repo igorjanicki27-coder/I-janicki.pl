@@ -1,6 +1,7 @@
+import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs';
 import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit } from './receivables.mjs';
 import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs';
-import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=62';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=66';
 import {
   formatCurrency,
   formatDate,
@@ -13,7 +14,7 @@ import {
 import {
   flushSync,
   loadState,
-} from './storage.js?v=40';
+} from './storage.js?v=41';
 import {
   icon,
   escapeHtml,
@@ -33,7 +34,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=55';
+} from './core.js?v=56';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
   compensationAmountCents,
@@ -62,6 +63,8 @@ const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
 setModalRoot(modalRoot);
 let budgetYear = null;
+let financeList = null;
+let openGroups = new Set();
 
 
 function persist() {
@@ -79,47 +82,53 @@ function findCompensationEntry(id) {
 }
 
 // --- Rendering ---
-function historyAreaLabel(area) {
-  const labels = {
-    budget: 'Budżet',
-    compensation: 'Wynagrodzenie',
-    invoice: 'Faktura',
-    wallet: 'Wpłata',
-    firm: 'Klient',
-    post: 'Publikacje',
-    system: 'System',
-  };
-  return labels[area] || area || 'Zmiana';
+const operationDateTime = new Intl.DateTimeFormat('pl-PL', {
+  dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Warsaw',
+});
+
+function operationTimestamp(value) {
+  const date = new Date(value);
+  return value?.includes('T') && Number.isFinite(date.getTime()) ? operationDateTime.format(date) : formatDate(value);
 }
 
-function renderHistoryPanel(firm) {
-  const entries = [...(firm.history || [])]
-    .sort((a, b) => (b.at || '').localeCompare(a.at || ''));
-  return `
-    <section class="section-band overview-panel history-panel">
-      <div class="panel-head space-between">
-        <div>
-          <h1>Operacje</h1>
-        </div>
-      </div>
-      ${entries.length === 0 ? `
-        <div class="empty-block compact"><p>Brak zapisanych zmian dla tego klienta.</p></div>
-      ` : `
-        <div class="history-list">
-          ${entries.map((entry) => `
-            <article class="history-item">
-              <span class="history-badge">${escapeHtml(historyAreaLabel(entry.area))}</span>
-              <div>
-                <strong>${escapeHtml(entry.title || 'Zmiana')}</strong>
-                <span>${formatDate(entry.at)}${entry.meta?.period ? ` · ${escapeHtml(entry.meta.period)}` : ''}</span>
-              </div>
-              ${entry.amount === null || entry.amount === undefined ? '' : `<strong class="history-amount">${formatCurrency(entry.amount)}</strong>`}
-            </article>
-          `).join('')}
-        </div>
-      `}
-    </section>
-  `;
+function renderOperationResults(operations, query = '') {
+  const matches = filterFirmOperations(operations, query);
+  return matches.map((entry) => {
+    const area = escapeHtml(operationAreas[entry.area] || entry.area || 'Zmiana');
+    const heading = `<span class="history-badge">${area}</span>
+      <span class="operation-title"><strong>${escapeHtml(entry.title || 'Zmiana')}</strong>
+        <span class="operation-subtitle"><time datetime="${escapeHtml(entry.at)}">${operationTimestamp(entry.at)}</time>
+          ${entry.reference ? `<span>${escapeHtml(entry.reference)}</span>` : ''}</span></span>
+      ${entry.amount == null ? '' : `<strong class="operation-amount">${formatCurrency(entry.amount)}</strong>`}`;
+    const details = entry.sections.filter(({ lines }) => lines.length).map(({ title, lines }) => `
+      ${title ? `<h2>${escapeHtml(title)}</h2>` : ''}
+      <dl>${lines.map(([label, value]) => `<div><dt>${escapeHtml(label)}</dt><dd>${escapeHtml(value)}</dd></div>`).join('')}</dl>`).join('');
+    return details
+      ? `<details class="operation-row" ${query.trim() ? 'open' : ''}>
+        <summary class="operation-heading">${heading}</summary><div class="operation-details">${details}</div></details>`
+      : `<article class="operation-row"><div class="operation-heading">${heading}</div></article>`;
+  }).join('') || `<p class="operation-empty">${query.trim() ? 'Brak pasujących operacji.' : 'Brak zapisanych operacji dla tej firmy.'}</p>`;
+}
+
+function renderHistoryPanel() {
+  return `<section class="section-band overview-panel history-panel">
+    <h1>Operacje</h1>
+    <div class="operation-search">
+      <label class="field"><span>Szukaj operacji</span>
+        <input type="search" autocomplete="off" placeholder="Numer faktury, tytuł lub data" aria-controls="operationResults">
+      </label>
+    </div>
+    <div id="operationResults" class="history-list"></div>
+  </section>`;
+}
+
+function bindOperationSearch(firm) {
+  const operations = buildFirmOperations(firm, warsawDateKey());
+  const search = root.querySelector('.operation-search input');
+  const results = root.querySelector('#operationResults');
+  const update = () => { results.innerHTML = renderOperationResults(operations, search.value); };
+  search.addEventListener('input', update);
+  update();
 }
 
 function renderAdBudgetEntriesPanel(firm, year) {
@@ -182,7 +191,7 @@ function renderLegacyCompensationEntries(firm, matchesPeriod) {
   if (!entries.length) return '';
   const imported = new Set(Object.values(firm.compensationPayments).map((payment) => payment.legacyEntryId));
   return `
-    <details class="section-band overview-panel compensation-history">
+    <details class="section-band overview-panel compensation-history" data-finance-group="manual">
       <summary>Dotychczasowe wpisy ręczne (${entries.length})</summary>
       <div class="table-wrap responsive-table-wrap">
         <table class="data-table responsive-table">
@@ -251,9 +260,7 @@ function renderBudgetPage(firm) {
                   ${years.map((value) => `<option value="${value}" ${value === year ? 'selected' : ''}>${value}</option>`).join('')}
                 </select>
               </label>
-              <button class="primary-button" type="button" data-action="edit-budget-schedule">
-                ${icon(schedule ? 'edit' : 'plus')}${schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram'}
-              </button>
+              ${financeIconButton('edit-budget-schedule', schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram', schedule ? 'edit' : 'plus')}
             </div>
           </div>
           <div class="compensation-summary">
@@ -303,19 +310,22 @@ function renderBudgetPage(firm) {
   `;
 }
 
-function renderFinanceInvoices(firm, today, account) {
-  const { pending, months } = financeInvoiceGroups(firm.invoices, today);
-  const table = (items) => renderInvoiceTable(items, '', true, false, account);
-  return `<section class="section-band finance-invoices"><h2>Faktury</h2>
-    ${pending.length ? `<h3>Do określenia płatności · ${pending.length}</h3>${table(pending)}` : ''}
-    ${months.map(([month, group]) => `<details ${group.visible.length ? 'open' : ''}>
-      <summary>${escapeHtml(monthLabel(month))} · ${group.visible.length + group.hidden.length}</summary>
-      ${group.visible.length ? table(group.visible) : ''}
-      ${group.hidden.length && group.visible.length ? `<details><summary>Pozostałe faktury (${group.hidden.length})</summary>${table(group.hidden)}</details>`
-        : group.hidden.length ? table(group.hidden) : ''}
-    </details>`).join('')}
-    ${firm.invoices.length ? '' : '<p>Brak faktur.</p>'}
-  </section>`;
+function financeIconButton(action, label, symbol, attributes = '') {
+  return `<button class="icon-button finance-icon-button${symbol === 'trash' ? ' finance-icon-danger' : ''}"
+    type="button" data-action="${action}" aria-label="${escapeHtml(label)}" title="${escapeHtml(label)}" ${attributes}>
+    ${symbol === 'more' ? '<span aria-hidden="true" class="finance-more-icon">⋯</span>' : icon(symbol)}
+  </button>`;
+}
+
+function financeSectionHeader(title, action) {
+  return `<header class="finance-section-head"><h2>${title}</h2>
+    ${financeIconButton('finance-more', 'Więcej — ' + title, 'more', `data-finance-list="${action}"`)}</header>`;
+}
+
+function renderFinanceInvoices(firm, account) {
+  const { recent } = financeInvoiceGroups(firm.invoices);
+  return `<section class="section-band finance-invoices">${financeSectionHeader('Faktury', 'invoices')}
+    ${renderInvoiceTable(recent, 'Brak faktur.', true, false, account)}</section>`;
 }
 
 function paymentTable(payments) {
@@ -324,19 +334,18 @@ function paymentTable(payments) {
     <tbody>${payments.map(renderCompensationPaymentRow).join('')}</tbody></table></div>`;
 }
 
-function renderFinanceCompensation(firm, today) {
+function renderCompensationList(firm, today) {
   const lastYear = Math.max(Number(today.slice(0, 4)), ...firm.compensationSchedule.map((phase) =>
     Number((phase.endDate || phase.startDate).slice(0, 4))));
   const payments = getCompensationPayments(firm, `${lastYear}-12-31`);
   const years = [...new Set(payments.map((payment) => payment.dueDate.slice(0, 4)))].reverse();
-  return `<section class="section-band"><h2>Wynagrodzenia</h2>
-    <details><summary>Lista wynagrodzeń</summary>
-      ${years.map((year) => `<details><summary>${year}</summary>
-        <button class="ghost-button" data-action="compensation-year-amount" data-year="${year}">Zmień stawkę za wszystkie okresy w ${year}</button>
-        ${paymentTable(payments.filter((payment) => payment.dueDate.startsWith(year)))}
-      </details>`).join('')}
-      ${renderLegacyCompensationEntries(firm, () => true)}
-    </details></section>`;
+  return `<div class="finance-list-toolbar">${financeIconButton('edit-compensation-schedule', 'Dodaj harmonogram', 'plus')}</div>
+    ${years.map((year) => `<details data-finance-group="${year}"><summary>${year}</summary>
+      <div class="finance-list-toolbar">${financeIconButton('compensation-year-amount', 'Zmień stawkę za wszystkie okresy w ' + year, 'edit', `data-year="${year}"`)}</div>
+      ${paymentTable(payments.filter((payment) => payment.dueDate.startsWith(year)))}
+    </details>`).join('')}
+    ${renderLegacyCompensationEntries(firm, () => true)}
+    ${!payments.length && !firm.compensationEntries.length ? '<p>Brak wynagrodzeń.</p>' : ''}`;
 }
 
 function creditSourceLabel(source) {
@@ -360,54 +369,64 @@ function renderCreditSources(sources, creditUses = null) {
   }).join('')}</ul>`;
 }
 
+function renderDeposit(entry, firm, account) {
+  const index = firm.walletEntries.indexOf(entry);
+  const detail = account.depositDetails.get(entry);
+  const date = formatDate(entry.date);
+  const amount = formatCurrency(entry.amount);
+  const isCreditSettlement = !entry.amount && detail?.usedSources.length;
+  const heading = `<time datetime="${escapeHtml(entry.date)}">${date}</time>
+    <strong>${isCreditSettlement ? 'Rozliczenie nadpłaty' : amount}</strong>`;
+  const lines = [
+    ...(detail?.allocations || []).map((item) => [`${item.label} · ${formatDate(item.date)}`, item.amountCents]),
+    ...(detail?.usedSources || []).map((source) => [`Wykorzystano nadpłatę · ${creditSourceLabel(source)}`, source.usedCents]),
+    ...(detail?.createdCents ? [['Nadpłata z tej wpłaty', detail.createdCents]] : []),
+  ];
+  return `<div class="deposit-history-row">
+    ${lines.length ? `<details data-finance-group="deposit-${escapeHtml(entry.id || String(index))}">
+      <summary class="deposit-heading">${heading}</summary>
+      <dl class="deposit-breakdown">${lines.map(([label, cents]) =>
+        `<div><dt>${escapeHtml(label)}</dt><dd>${formatCurrency(cents / 100)}</dd></div>`).join('')}</dl>
+    </details>` : `<div class="deposit-heading">${heading}</div>`}
+    <div class="deposit-actions">
+      ${financeIconButton('edit-wallet-income', 'Edytuj wpłatę', 'edit', `data-index="${index}"`)}
+      ${financeIconButton('delete-wallet-entry', 'Usuń wpłatę', 'trash', `data-index="${index}"`)}
+    </div></div>`;
+}
+
 function renderFirmDetail() {
   const firm = getSelectedFirm(state);
-  if (state.ui.activeTab === 'operations') return renderHistoryPanel(firm);
+  if (state.ui.activeTab === 'operations') return renderHistoryPanel();
   const today = warsawDateKey();
   const { account, totals, budgetRows, deposits, refundDue } = financeSummary(firm, today);
   const summary = [
     ['Budżet okres', budgetRows[0][1] / 100],
-    ['Budżet rok', budgetRows[1][1] / 100],
-    ['Do zwrotu', refundDue],
+    ['Budżet roczny', budgetRows[1][1] / 100],
+    ['Zwrot dla mnie', refundDue],
     ['Wynagrodzenia do zapłaty', totals.totalOutstandingCompensation],
     ...(totals.credit ? [['Dostępna nadpłata', totals.credit]] : []),
     ['Łącznie do zapłaty', totals.amountDue],
   ];
-  function renderDeposit(entry) {
-    const index = firm.walletEntries.indexOf(entry);
-    const detail = account.depositDetails.get(entry);
-    const usesCredit = !entry.amount && detail?.usedSources.length;
-    return `<div class="deposit-history-row">
-      <details><summary>${formatDate(entry.date)} · ${usesCredit ? 'Rozliczenie nadpłaty' : formatCurrency(entry.amount)}</summary>
-        ${(detail?.allocations || []).map((item) =>
-          `<div class="finance-line"><span>${escapeHtml(item.label)} · ${formatDate(item.date)}</span><strong>${formatCurrency(item.amountCents / 100)}</strong></div>`).join('')}
-        ${(detail?.usedSources || []).map((source) => `<div class="finance-line"><span>Wykorzystano nadpłatę · ${escapeHtml(creditSourceLabel(source))}</span>
-          <strong>${formatCurrency(source.usedCents / 100)}</strong></div>`).join('')}
-        ${detail?.createdCents ? `<div class="finance-line"><span>Nadpłata z tej wpłaty</span><strong>${formatCurrency(detail.createdCents / 100)}</strong></div>` : ''}
-      </details><div class="deposit-actions">
-        <button type="button" class="ghost-button" data-action="edit-wallet-income" data-index="${index}">Edytuj wpłatę</button>
-        <button type="button" class="ghost-button tone-danger" data-action="delete-wallet-entry" data-index="${index}">Usuń wpłatę</button>
-      </div></div>`;
-  }
   return `<div class="finance-page"><header class="finance-heading"><h1>Finanse</h1>
-    <button class="ghost-button" data-action="edit-firm">${icon('edit')}Edytuj firmę</button></header>
+    ${financeIconButton('edit-firm', 'Edytuj firmę', 'edit')}</header>
     <section class="section-band finance-summary" aria-label="Podsumowanie finansów">
       ${summary.map(([label, amount]) => `<div><span>${label}</span><strong>${formatCurrency(amount)}</strong></div>`).join('')}
     </section>
-    ${account.creditCents ? `<details class="section-band"><summary>Skąd pochodzi nadpłata · ${formatCurrency(account.creditCents / 100)}</summary>
-      ${renderCreditSources(account.creditSources)}</details>` : ''}
-    ${renderFinanceInvoices(firm, today, account)}
-    <section class="section-band"><h2>Wpłaty</h2>
-      ${deposits.slice(0, 3).map(renderDeposit).join('') || '<p>Brak wpłat.</p>'}
-      ${deposits.length > 3 ? `<details><summary>Wcześniejsze wpłaty (${deposits.length - 3})</summary>
-        ${deposits.slice(3).map(renderDeposit).join('')}</details>` : ''}
+    ${account.creditCents ? `<section class="section-band">${financeSectionHeader('Nadpłata', 'credit')}
+      <strong class="finance-balance">${formatCurrency(totals.credit)}</strong></section>` : ''}
+    ${renderFinanceInvoices(firm, account)}
+    <section class="section-band">${financeSectionHeader('Wpłaty', 'deposits')}
+      ${deposits.slice(0, 3).map((entry) => renderDeposit(entry, firm, account)).join('') || '<p>Brak wpłat.</p>'}
     </section>
-    <section class="section-band"><h2>Budżet reklamowy</h2>
+    <section class="section-band">${financeSectionHeader('Budżet reklamowy', 'budget')}
       <button type="button" class="finance-budget" data-action="view-budget" aria-label="Otwórz harmonogram budżetu reklamowego">
-        <span><b>Budżet</b>${budgetRows.map(([label, amount]) => `<span>${label}<strong>${formatCurrency(amount / 100)}</strong></span>`).join('')}</span>
-        <span><b>Pozostało</b>${budgetRows.map(([label, amount, spent]) => `<span>${label}<strong>${formatCurrency((amount - spent) / 100)}</strong></span>`).join('')}</span>
+        <span class="finance-budget-head"><span>Okres</span><span>Budżet</span><span>Pozostało</span></span>
+        ${budgetRows.map(([label, amount, spent]) => `<span class="finance-budget-row"><span>${label === 'Okres' ? 'Bieżący' : label}</span>
+          <span>${formatCurrency(amount / 100)}</span><strong>${formatCurrency((amount - spent) / 100)}</strong></span>`).join('')}
       </button></section>
-    ${renderFinanceCompensation(firm, today)}
+    <section class="section-band">${financeSectionHeader('Wynagrodzenia', 'compensation')}
+      <div class="finance-balance"><span>Do zapłaty</span><strong>${formatCurrency(totals.totalOutstandingCompensation)}</strong></div>
+    </section>
     <details class="finance-add"><summary aria-label="Dodaj" title="Dodaj">${icon('plus')}</summary><div>
       ${[['open-own-invoice','Faktura własna'],['issue-invoice','Faktura cudza'],['add-wallet-income','Wpłata'],['add-budget-schedule','Harmonogram budżetu reklamowego'],['edit-compensation-schedule','Harmonogram wynagrodzeń']].map(([action,label]) =>
         `<button type="button" data-action="${action}">${label}</button>`).join('')}
@@ -428,6 +447,12 @@ function openFirmModal(firm = null) {
         ${labeledInput({ name: 'domainExpiryDate', label: 'Ważność domeny', type: 'date', value: firm?.domainExpiryDate || '' })}
         ${labeledInput({ name: 'address1', label: 'Adres – ulica i numer', value: firm?.address1 || '' })}
         ${labeledInput({ name: 'address2', label: 'Adres – kod pocztowy, miejscowość', value: firm?.address2 || '' })}
+        <div class="field checkbox-row field-span-2">
+          <label class="checkbox-opt">
+            <input type="checkbox" name="isOwnFirm" value="1" ${firm?.isOwnFirm ? 'checked' : ''}>
+            <span>Firma własna</span>
+          </label>
+        </div>
         <div class="field field-span-2">
           <span>Notatki</span>
           <textarea name="notes" rows="4">${escapeHtml(firm?.notes || '')}</textarea>
@@ -453,6 +478,7 @@ function openFirmModal(firm = null) {
       id: firmId,
       name: String(data.get('name') || '').trim(),
       displayName: String(data.get('displayName') || '').trim(),
+      isOwnFirm: data.has('isOwnFirm'),
       nip: String(data.get('nip') || '').trim(),
       address1: String(data.get('address1') || '').trim(),
       address2: String(data.get('address2') || '').trim(),
@@ -584,8 +610,8 @@ function openBudgetModal(firm, periodStart = '') {
     });
     persist();
     closeModal();
+    financeList = 'budget';
     render();
-    openBudgetList(getSelectedFirm(state));
   });
 }
 
@@ -824,7 +850,7 @@ function findCompensationPayment(firm, date) {
   return payment?.dueDate === date ? payment : null;
 }
 
-function saveDeposits(firm, walletEntries, history) {
+function saveDeposits(firm, walletEntries, history, { before, after }) {
   const stored = loadState();
   const latest = stored.firms.find((item) => item.id === firm.id);
   if (!latest || latest.updatedAt !== firm.updatedAt) {
@@ -833,7 +859,11 @@ function saveDeposits(firm, walletEntries, history) {
     return false;
   }
   const updatedFirm = { ...latest, walletEntries, updatedAt: new Date().toISOString() };
-  appendFirmHistory(updatedFirm, history);
+  const today = warsawDateKey();
+  const meta = {};
+  if (before) meta.previousDeposit = depositOperationDetails(before, receivables(firm, today).depositDetails.get(before));
+  if (after) meta.deposit = depositOperationDetails(after, receivables(updatedFirm, today).depositDetails.get(after));
+  appendFirmHistory(updatedFirm, { ...history, meta });
   try {
     state = persistState({ ...stored, ui: state.ui, firms: stored.firms.map((f) => f.id === firm.id ? updatedFirm : f) });
     return true;
@@ -843,7 +873,7 @@ function saveDeposits(firm, walletEntries, history) {
   }
 }
 
-function openWalletIncomeModal(entry = null) {
+function openWalletIncomeModal(entry = null, useAvailableCredit = false) {
   const firm = getSelectedFirm(state);
   const date = entry?.date || warsawDateKey();
   const editing = entry ? depositEditContext(firm, entry) : null;
@@ -853,7 +883,7 @@ function openWalletIncomeModal(entry = null) {
   openModal(entry ? 'Edytuj wpłatę z ' + formatDate(date) : 'Dodaj wpłatę', `<form id="walletIncomeForm" class="form-grid form-grid--single">
     ${labeledInput({ name: 'amount', label: 'Kwota wpłaty (PLN)', type: 'number', required: true,
       value: entry ? String(entry.amount) : (account.creditCents ? '0' : ''), min: (entry || account.creditCents) ? '0' : '0.01', step: '0.01' })}
-    ${account.creditCents ? `<label class="checkbox-opt"><input name="useCredit" type="checkbox" ${editing?.useCredit ? 'checked' : ''}>
+    ${account.creditCents ? `<label class="checkbox-opt"><input name="useCredit" type="checkbox" ${(editing?.useCredit ?? useAvailableCredit) ? 'checked' : ''}>
       <span>Wykorzystaj dostępną nadpłatę (${money(account.creditCents)})</span></label>` : ''}
     <fieldset class="deposit-items" hidden><legend>Pozycje do opłacenia</legend>
       ${account.outstanding.map((item) => `<label class="deposit-item">
@@ -897,17 +927,57 @@ function openWalletIncomeModal(entry = null) {
       id: uid(), type: 'income', title: amount ? 'Wpłata klienta' : 'Rozliczenie nadpłaty', date,
       period: date.slice(0, 7), ...changes, createdAt: updatedAt,
     }];
+    const savedEntry = entry ? walletEntries[firm.walletEntries.indexOf(entry)] : walletEntries.at(-1);
     const saved = saveDeposits(firm, walletEntries, { area: 'wallet', action: entry ? 'edit' : 'create',
       title: entry ? 'Skorygowano wpłatę klienta' : (amount ? 'Dodano wpłatę klienta' : 'Rozliczono nadpłatę'),
-      amount, meta: { pozycje: allocations.map((item) => item.label + ' · ' + money(item.amountCents)).join(', ') } });
+      amount }, { before: entry, after: savedEntry });
     if (!saved) return;
     closeModal();
     render();
   });
 }
 
-function openBudgetList(firm) {
-  openModal('Budżet reklamowy', renderBudgetPage(firm), { wide: true });
+function renderFinanceList(firm) {
+  const today = warsawDateKey();
+  const { account, deposits } = financeSummary(firm, today);
+  let title;
+  let content;
+  switch (financeList) {
+    case 'invoices': {
+      title = 'Pozostałe faktury';
+      const { months } = financeInvoiceGroups(firm.invoices);
+      content = months.map(([month, invoices]) => `<details data-finance-group="${escapeHtml(month)}">
+        <summary>${escapeHtml(monthLabel(month))} · ${invoices.length}</summary>
+        ${renderInvoiceTable(invoices, '', true, false, account)}</details>`).join('')
+        || '<p>Wszystkie faktury są widoczne na ekranie Finansów.</p>';
+      break;
+    }
+    case 'deposits':
+      title = 'Wpłaty';
+      content = `<div class="finance-list-toolbar">${financeIconButton('add-wallet-income', 'Dodaj wpłatę', 'plus')}</div>
+        ${deposits.map((entry) => renderDeposit(entry, firm, account)).join('') || '<p>Brak wpłat.</p>'}`;
+      break;
+    case 'budget':
+      title = 'Budżet reklamowy';
+      content = renderBudgetPage(firm);
+      break;
+    case 'compensation':
+      title = 'Wynagrodzenia';
+      content = renderCompensationList(firm, today);
+      break;
+    case 'credit':
+      title = 'Skąd pochodzi nadpłata';
+      content = renderCreditSources(account.creditSources) || '<p>Brak dostępnej nadpłaty.</p>';
+      if (account.creditCents) content += financeIconButton('add-wallet-income', 'Wykorzystaj nadpłatę', 'wallet', 'data-use-credit');
+      break;
+    default:
+      return;
+  }
+  openModal(title, `<div class="finance-list-dialog" data-finance-archive>${content}</div>`, {
+    wide: ['invoices', 'budget', 'compensation'].includes(financeList),
+  });
+  for (const group of modalRoot.querySelectorAll('[data-finance-group]')) group.open = openGroups.has(group.dataset.financeGroup);
+  modalRoot.querySelector('[data-action="close-modal"]').focus();
 }
 
 function openYearAmount(firm, year) {
@@ -943,9 +1013,15 @@ async function handleClick(event) {
   const firm = getSelectedFirm(state);
 
   if (target.closest('.finance-add')) target.closest('.finance-add').open = false;
-  if (action === 'view-budget') {
-    budgetYear = Number(warsawDateKey().slice(0, 4));
-    return openBudgetList(firm);
+  const archive = modalRoot.querySelector('[data-finance-archive]');
+  if (archive && target.closest('[data-finance-archive]')) {
+    openGroups = new Set([...archive.querySelectorAll('[data-finance-group][open]')].map((group) => group.dataset.financeGroup));
+  }
+  if (firm && (action === 'finance-more' || action === 'view-budget')) {
+    financeList = action === 'view-budget' ? 'budget' : target.dataset.financeList;
+    openGroups.clear();
+    if (financeList === 'budget') budgetYear = Number(warsawDateKey().slice(0, 4));
+    return renderFinanceList(firm);
   }
   if (action === 'add-budget-schedule') {
     budgetYear = Number(warsawDateKey().slice(0, 4));
@@ -957,7 +1033,14 @@ async function handleClick(event) {
     logout();
     return window.location.replace(LOGIN_PATH);
   }
-  if (action === 'close-modal') return closeModal();
+  if (action === 'close-modal') {
+    if (financeList && !archive && firm) return renderFinanceList(firm);
+    const previousList = financeList;
+    financeList = null;
+    closeModal();
+    root.querySelector(`[data-finance-list="${previousList}"]`)?.focus();
+    return;
+  }
   if (action === 'edit-budget-schedule' && firm) return openBudgetModal(firm);
   if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, target.dataset.start);
   if (action === 'add-firm') return openFirmModal();
@@ -990,7 +1073,7 @@ async function handleClick(event) {
     return;
   }
   if (action === 'add-wallet-income') {
-    openWalletIncomeModal();
+    openWalletIncomeModal(null, target.hasAttribute('data-use-credit'));
     return;
   }
   if (action === 'delete-wallet-entry') {
@@ -1000,7 +1083,7 @@ async function handleClick(event) {
     if (!window.confirm(`Usunąć ${label} z ${formatDate(entry.date)} i przeliczyć saldo firmy?`)) return;
     const saved = saveDeposits(firm, removeDeposit(firm, entry), {
       area: 'wallet', action: 'delete', title: 'Usunięto ' + label + ' z ' + formatDate(entry.date), amount: entry.amount,
-    });
+    }, { before: entry });
     if (!saved) return;
     render();
     await flushSync();
@@ -1017,9 +1100,11 @@ function render() {
 
     bindFinanceInvoices(state, { onSave: (next) => { state = next; }, render });
     root.innerHTML = firm ? renderFirmDetail() : renderFirmList(state);
+    if (firm && state.ui.activeTab === 'operations') bindOperationSearch(firm);
     updateTopbar(state, state.ui.activeTab);
     setPanelTitle(state.ui.activeTab, firm);
     rememberContext(state);
+    if (firm && financeList) renderFinanceList(firm);
   } catch (e) {
     root.innerHTML = `
       <div style="padding: 40px; color: #f44; font-family: monospace;">
@@ -1045,7 +1130,7 @@ document.body.addEventListener('change', async (event) => {
   const yearPicker = event.target.closest('[data-action="select-budget-year"]');
   if (yearPicker && yearPicker.selectedOptions.length) {
     budgetYear = Number(yearPicker.value);
-    openBudgetList(getSelectedFirm(state));
+    renderFinanceList(getSelectedFirm(state));
     modalRoot.querySelector('[data-action="select-budget-year"]')?.focus();
     return;
   }

@@ -6,9 +6,7 @@ on:
       - firestore.rules
       - database.rules.json
       - firebase.json
-      - i-JANEK/tests/firebase-rules.test.mjs
-      - i-JANEK/package.json
-      - i-JANEK/package-lock.json
+      - .github/firebase-rules/**
       - .github/workflows/i-janek-firebase-rules-tests.yml
   push:
     branches: [main]
@@ -16,9 +14,7 @@ on:
       - firestore.rules
       - database.rules.json
       - firebase.json
-      - i-JANEK/tests/firebase-rules.test.mjs
-      - i-JANEK/package.json
-      - i-JANEK/package-lock.json
+      - .github/firebase-rules/**
       - .github/workflows/i-janek-firebase-rules-tests.yml
   workflow_dispatch:
 
@@ -31,17 +27,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
           cache: npm
-          cache-dependency-path: i-JANEK/package-lock.json
-      - uses: actions/setup-java@v4
+          cache-dependency-path: .github/firebase-rules/package-lock.json
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - name: Install application test dependencies
-        run: npm ci --prefix i-JANEK
+      - name: Install rules test dependencies
+        run: npm ci --prefix .github/firebase-rules
       - name: Test Firebase security rules
-        run: npm run test:rules --prefix i-JANEK
+        run: npm run test:rules --prefix .github/firebase-rules

@@ -16,7 +16,7 @@ import {
   setSyncFirm,
   flushSync,
   syncFromCloud,
-} from './storage.js?v=40';
+} from './storage.js?v=41';
 import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, clientPath, readPanelRoute } from './routes.mjs?v=4';
 
 // --- Icons ---
@@ -419,34 +419,54 @@ export function updateTopbar(state, activeTab) {
 
 // --- Firm List (shared by the company pages) ---
 export function renderFirmList(state) {
+  const unsettled = [];
+  const settled = [];
+  const own = [];
+  for (const firm of state.firms) {
+    const name = firmDisplayName(firm) || 'Firma bez nazwy';
+    const { totals: { amountDue } } = calculateFirmLedger(firm);
+    const group = firm.isOwnFirm ? own : amountDue > 0 ? unsettled : settled;
+    group.push({ id: firm.id, name, nameLength: [...name.normalize('NFC')].length, amountDue });
+  }
+  const sections = [
+    { id: 'unsettled', title: 'Nierozliczone', firms: unsettled },
+    { id: 'settled', title: 'Rozliczone', firms: settled },
+    { id: 'own', title: 'Firmy własne', firms: own },
+  ];
+  for (const { firms } of sections) {
+    firms.sort((a, b) => a.nameLength - b.nameLength || a.name.localeCompare(b.name, 'pl'));
+  }
+
   return `
     <div class="firm-list-page">
       <div class="list-page-head">
-        <h1>Klienci</h1>
+        <h1>Firmy</h1>
       </div>
 
       ${state.firms.length === 0 ? `
         <div class="empty-block">
-          <p>Brak klientów.</p>
+          <p>Brak firm.</p>
           <button class="primary-button" type="button" data-action="add-firm">Dodaj firmę</button>
         </div>
-      ` : `
-        <ul class="client-list">
-          ${state.firms.map((firm) => {
-            const { totals } = calculateFirmLedger(firm);
-            const amountDue = totals.amountDue;
-            return `
-              <li>
-                <a class="client-list-row" href="${escapeHtml(clientPath(firm.id))}">
-                  <strong class="client-list-name">${escapeHtml(firmDisplayName(firm))}</strong>
-                  ${amountDue > 0
-                    ? `<span class="client-list-status tone-rose">${formatCurrency(amountDue)}</span>`
-                    : '<span class="client-list-status tone-mint">Klient rozliczony</span>'}
-                </a>
-              </li>`;
-          }).join('')}
-        </ul>
-      `}
+      ` : sections.map(({ id, title, firms }) => `
+        <section class="client-list-section" aria-labelledby="client-list-${id}">
+          <h2 id="client-list-${id}">${title}</h2>
+          ${firms.length ? `
+            <ul class="client-list">
+              ${firms.map(({ id, name, amountDue }) => `
+                <li>
+                  <a class="client-list-row" href="${escapeHtml(clientPath(id))}">
+                    <strong class="client-list-name">${escapeHtml(name)}</strong>
+                    ${amountDue > 0
+                      ? `<span class="client-list-status tone-rose">${formatCurrency(amountDue)}</span>`
+                      : '<span class="client-list-status tone-mint">Rozliczona</span>'}
+                  </a>
+                </li>
+              `).join('')}
+            </ul>
+          ` : '<p class="table-note">Brak firm w tej sekcji.</p>'}
+        </section>
+      `).join('')}
 
       <button class="fab-button" type="button" data-action="add-firm" aria-label="Dodaj firmę">
         ${icon('plus')}

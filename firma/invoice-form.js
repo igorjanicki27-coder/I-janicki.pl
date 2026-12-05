@@ -1,3 +1,4 @@
+import { invoiceOperationDetails } from './operations.mjs';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { invoicePaymentMode } from './receivables.mjs';
 import {
@@ -17,7 +18,7 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=55';
+} from './core.js?v=56';
 import { openInvoicePreview } from './invoice.js?v=28';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
 
@@ -329,6 +330,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
       firm,
       issuer: state.settings.issuer,
       onSave: () => {
+        const previousInvoice = isEdit ? invoiceOperationDetails(existingInvoice) : null;
         if (isEdit) {
           Object.assign(existingInvoice, invoice);
         } else {
@@ -346,7 +348,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
           action: isEdit ? 'edit' : 'create',
           title: isEdit ? 'Zmieniono fakturę własną' : 'Dodano fakturę własną',
           amount: invoice.amount,
-          meta: { period: monthLabel(invoice.month) },
+          meta: { invoice: invoiceOperationDetails(invoice), ...(previousInvoice ? { previousInvoice } : {}) },
         });
         onSave();
       },

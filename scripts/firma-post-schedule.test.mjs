@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { overduePostTabs, postSlots, postTodayKey } from '../firma/post-schedule.mjs';
-import { migratePublicationTabs, publicationEntriesForYear, setPublicationDone } from '../firma/publication-schedule.mjs';
+import { hasOverduePublications, migratePublicationTabs, publicationEntriesForYear, setPublicationDone } from '../firma/publication-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
 
 const monthly = { id: 'google', name: 'Google', frequency: 'monthly', startDate: '2026-01-31' };
@@ -32,6 +32,26 @@ test('existing titles fill one slot per article and a cleared slot stays empty',
 
 const checklist = (tab, entries = []) => ({ id: 'firma', publicationTabs: [{ ...tab, entries }] });
 const dateEntry = (date, done) => ({ id: date, date, done });
+
+test('company status includes unfinished dates from every tab and year, but ignores today and undated entries', () => {
+  const previous = '2025-12-31';
+  const today = '2026-01-31';
+  const recurring = { ...monthly, startDate: previous, entries: [] };
+  const manual = { ...monthly, frequency: 'irregular', entries: [
+    { id: 'undated', date: '', year: 2025, done: false },
+    dateEntry(today, false),
+    dateEntry('2026-02-01', false),
+  ] };
+  assert.equal(hasOverduePublications([manual, recurring], today), true);
+
+  const completed = setPublicationDone(recurring, previous, previous, true);
+  assert.equal(hasOverduePublications([manual, completed], today), false);
+  assert.equal(hasOverduePublications([manual, completed], '2026-02-01'), true);
+
+  const oldManual = { ...manual, entries: [dateEntry('2025-01-01', false)] };
+  assert.equal(hasOverduePublications([oldManual, completed], today), true);
+  assert.equal(hasOverduePublications([], today), false);
+});
 
 test('unchecked dates trigger at 14 and 7 days, once per stage, with catch-up', () => {
   const client = checklist({ ...monthly, startDate: '2026-11-23' });

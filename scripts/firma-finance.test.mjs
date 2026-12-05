@@ -22,17 +22,22 @@ test('own invoice totals follow issue dates and calendar quarters and exclude ex
   assert.deepEqual(summarizeOwnInvoices([], '2026-01-01').totals, { month: 0, quarter: 0, year: 0, all: 0 });
 });
 
-test('unclassified invoices stay pinned once and partial months show only the latest three by default', () => {
+test('invoice overview shows at most three rows and archives the rest under their accounting months', () => {
   const invoice = (day, status = 'paid') => ({
     kind: 'external', issueDate: day, status, paidBy: status === 'paid' ? 'client' : null,
   });
-  const rows = ['2026-12-01', '2026-11-30', '2026-11-29', '2026-11-28'].map((day) => invoice(day));
-  rows.push(invoice('2026-10-01', 'issued'), invoice('2026-09-01', 'unpaid'));
-  const { pending, months } = financeInvoiceGroups(rows, '2026-12-05');
-  assert.equal(pending.length, 1);
-  assert.deepEqual(months.map(([, group]) => [group.visible.length, group.hidden.length]), [[1,0],[2,1],[0,1]]);
-  rows.push(invoice('2026-12-02'), invoice('2026-12-03'), invoice('2026-12-04'));
-  assert.equal(financeInvoiceGroups(rows, '2026-12-05').months[0][1].visible.length, 4);
+  const pending = invoice('2026-10-01', 'issued');
+  const pendingNext = invoice('2026-10-02', 'issued');
+  const rows = ['2026-12-01', '2026-12-04', '2026-12-03', '2026-12-02', '2026-11-28'].map((day) => invoice(day));
+  rows.push(pending, pendingNext, { ...invoice('2026-11-01'), month: '2026-09' });
+  const { recent, months } = financeInvoiceGroups(rows);
+  assert.deepEqual(recent, [pendingNext, pending, rows[1]]);
+  assert.deepEqual(months, [
+    ['2026-12', [rows[2], rows[3], rows[0]]],
+    ['2026-11', [rows[4]]],
+    ['2026-09', [rows.at(-1)]],
+  ]);
+  assert.deepEqual(financeInvoiceGroups(rows.slice(0, 2)), { recent: [rows[1], rows[0]], months: [] });
 });
 
 test('only manual deposits reduce invoice reimbursement and all-time budget excludes future plans', () => {
@@ -89,7 +94,7 @@ test('own invoices are immediately due and deposits only reimburse external invo
     walletEntries: [{ date, amount: 30.50 }, { date, linkedInvoiceId: 'old-removed-invoice', amount: 500 }],
     balanceEntries: [{ date, amount: -999 }], adBudgetEntries: [{ date, billClient: true, amount: 800 }],
   };
-  assert.deepEqual(financeInvoiceGroups(firm.invoices, date).pending, []);
+  assert.equal(financeInvoiceGroups(firm.invoices).recent.length, 3);
   const totals = () => financeSummary(firm, date).totals;
   assert.equal(totals().refundDue, 60.28);
   assert.equal(totals().amountDue, 420.75);

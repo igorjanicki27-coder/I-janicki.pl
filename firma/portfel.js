@@ -10,7 +10,7 @@ import {
 } from './logic.js?v=26';
 import {
   getAttachment,
-} from './storage.js?v=40';
+} from './storage.js?v=41';
 import {
   icon,
   escapeHtml,
@@ -30,7 +30,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=55';
+} from './core.js?v=56';
 
 import { PANEL_HOME_PATH } from './routes.mjs?v=4';
 

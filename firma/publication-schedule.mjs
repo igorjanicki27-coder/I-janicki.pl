@@ -27,6 +27,16 @@ export function publicationEntriesForYear(tab, year) {
   ];
 }
 
+export function hasOverduePublications(tabs, today) {
+  return tabs.some((tab) => {
+    const from = tab.entries.reduce((earliest, { date }) =>
+      isPostDate(date) && date < earliest ? date : earliest,
+      isPostDate(tab.startDate) && tab.startDate < today ? tab.startDate : today);
+    return from < today && publicationEntries(tab, from, today)
+      .some(({ date, done }) => isPostDate(date) && date < today && !done);
+  });
+}
+
 export function setPublicationDone(tab, id, date, done) {
   const existing = tab.entries.find((entry) => entry.id === id);
   if (!existing && (id !== date || !isPostDate(date) || !publicationEntries(tab, date, date).length)) {

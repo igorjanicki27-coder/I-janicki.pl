@@ -1,12 +1,12 @@
 import {
   closeModal, escapeHtml, firmDisplayName, icon, labeledInput, loadPanelState,
   modalActions, openModal, setModalRoot, updateTopbar,
-} from './core.js?v=55';
+} from './core.js?v=56';
 import { logout } from './auth.js?v=20';
 import { formatDate, uid } from './logic.js?v=26';
 import { isPostDate, postTodayKey } from './post-schedule.mjs';
-import { PUBLICATION_FREQUENCIES, publicationEntriesForYear, setPublicationDone } from './publication-schedule.mjs';
-import { addPublicationCompany, loadPublicationCompanies, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js';
+import { PUBLICATION_FREQUENCIES, hasOverduePublications, publicationEntriesForYear, setPublicationDone } from './publication-schedule.mjs?v=2';
+import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=2';
 import { LOGIN_PATH, PUBLICATIONS_PATH, publicationPath, readPanelRoute } from './routes.mjs?v=4';
 
 const root = document.getElementById('app');
@@ -17,6 +17,7 @@ let year = Number(today.slice(0, 4));
 let selectedTabId;
 let saving = false;
 let companies = [];
+let schedules = new Map();
 let firm;
 let tabs = [];
 const state = await loadPanelState();
@@ -37,26 +38,51 @@ function addButton(action, label, disabled = false) {
     ${disabled ? 'disabled' : ''}>${icon('plus')}${label}</button>`;
 }
 
-function renderCompanyList() {
+function publicationMembers() {
   const clients = new Map(state.firms.map((client) => [client.id, client]));
-  const members = companies.filter(({ firmId }) => clients.has(firmId))
-    .sort((a, b) => nameOf(clients.get(a.firmId)).localeCompare(nameOf(clients.get(b.firmId)), 'pl'));
+  return companies.filter(({ firmId }) => clients.has(firmId))
+    .map(({ firmId, slug }) => ({ slug, name: nameOf(clients.get(firmId)), tabs: schedules.get(firmId) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+}
+
+function renderPublicationCompany({ slug, name }) {
+  return `<a class="firm-card tile-card publication-company" href="${escapeHtml(publicationPath(slug))}">
+    ${icon('firm')}<span class="firm-title">${escapeHtml(name)}</span>
+  </a>`;
+}
+
+function renderCompanyList() {
+  const overdue = [];
+  const current = [];
+  const unavailable = [];
+  const date = postTodayKey();
+  for (const member of publicationMembers()) {
+    if (!Array.isArray(member.tabs)) unavailable.push(member);
+    else if (hasOverduePublications(member.tabs, date)) overdue.push(member);
+    else current.push(member);
+  }
+  const sections = [
+    { id: 'publications-overdue', title: 'Zaległe', members: overdue, empty: 'Brak zaległych publikacji.' },
+    { id: 'publications-current', title: 'Na bieżąco', members: current, empty: 'Brak firm na bieżąco.' },
+  ];
   return `
     <div class="firm-list-page">
       <div class="list-page-head publications-toolbar">
         <h1>Publikacje</h1>
         ${addButton('publication-company-add', 'Dodaj firmę', !availableFirms().length)}
       </div>
-      ${members.length ? `
-        <div class="firm-grid">
-          ${members.map(({ firmId, slug }) => `
-            <a class="firm-card tile-card publication-company" href="${escapeHtml(publicationPath(slug))}">
-              ${icon('firm')}<span class="firm-title">${escapeHtml(nameOf(clients.get(firmId)))}</span>
-            </a>
-          `).join('')}
-        </div>` : `
-        <div class="empty-block"><p>${state.firms.length ? 'Dodaj firmę z listy klientów.' : 'Najpierw dodaj klienta w panelu głównym.'}</p></div>
-      `}
+      ${state.firms.length ? '' : '<p class="table-note">Najpierw dodaj klienta w panelu głównym.</p>'}
+      ${unavailable.length ? `<div class="empty-block">
+        <p role="status">Nie udało się sprawdzić harmonogramu dla: ${unavailable.map(({ name }) => escapeHtml(name)).join(', ')}.</p>
+        <button type="button" class="ghost-button" data-action="publication-retry">Spróbuj ponownie</button>
+      </div>` : ''}
+      ${sections.map(({ id, title, members, empty }) => `
+        <section class="client-list-section" aria-labelledby="${id}">
+          <h2 id="${id}">${title}</h2>
+          ${members.length
+            ? `<div class="firm-grid">${members.map(renderPublicationCompany).join('')}</div>`
+            : `<p class="table-note">${unavailable.length ? 'Brak firm z potwierdzonym statusem w tej sekcji.' : empty}</p>`}
+        </section>`).join('')}
     </div>`;
 }
 
@@ -268,10 +294,14 @@ async function load() {
     const membership = companies.find(({ slug }) => slug === publicationSlug);
     firm = state.firms.find(({ id }) => id === membership?.firmId);
     if (firm) tabs = await loadPublicationTabs(firm.id);
+    else if (!publicationSlug && companies.length) schedules = await loadPublicationSchedules();
     render();
   } catch (error) {
     console.error(error);
-    root.innerHTML = `<div class="empty-block"><p>Nie udało się wczytać publikacji.</p>
+    const message = error?.code === 'permission-denied'
+      ? 'Brak dostępu do publikacji w Firestore.'
+      : 'Nie udało się wczytać publikacji.';
+    root.innerHTML = `<div class="empty-block"><p role="alert">${message}</p>
       <button type="button" class="ghost-button" data-action="publication-retry">Spróbuj ponownie</button></div>`;
   }
 }
@@ -285,7 +315,7 @@ document.body.addEventListener('click', (event) => {
     return;
   }
   if (saving) return;
-  if (action === 'close-modal' || event.target.classList.contains('modal-overlay')) closeModal();
+  if (action === 'close-modal') closeModal();
   if (action === 'publication-company-add') openAddCompany();
   if (action === 'publication-tab-add') openTabForm();
   if (action === 'publication-tab-edit') openTabForm(tabs.find(({ id }) => id === selectedTabId));
@@ -322,6 +352,10 @@ root.addEventListener('change', (event) => {
 
 document.body.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !saving) closeModal();
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted && !publicationSlug && sessionStorage.getItem('ijanicki_firma_loggedIn') === 'true') void load();
 });
 
 void load();

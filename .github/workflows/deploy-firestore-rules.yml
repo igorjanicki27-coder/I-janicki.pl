@@ -29,24 +29,24 @@ jobs:
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
 
       - name: Setup Java for Firebase emulators
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
 
       - name: Install rules test dependencies
-        run: npm ci --prefix i-JANEK
+        run: npm ci --prefix .github/firebase-rules
 
       - name: Test Firestore and RTDB rules
-        run: npm run test:rules --prefix i-JANEK
+        run: npm run test:rules --prefix .github/firebase-rules
 
       - name: Prepare Firebase credentials
         env:

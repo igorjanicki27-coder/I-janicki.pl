@@ -1,3 +1,4 @@
+import { invoiceOperationDetails } from './operations.mjs';
 import { invoicePaymentMode, receivables } from './receivables.mjs';
 import { summarizeOwnInvoices } from './own-invoices.mjs';
 import {
@@ -16,7 +17,7 @@ import {
   getAttachment,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=40';
+} from './storage.js?v=41';
 import {
   icon,
   escapeHtml,
@@ -38,10 +39,10 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=55';
+} from './core.js?v=56';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { openInvoicePreview } from './invoice.js?v=28';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=6';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=8';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,
@@ -100,7 +101,6 @@ function findInvoiceGlobal(invoiceId, firmId) {
 
 function renderAllOwnInvoicesView() {
   const { entries: allOwn, totals } = summarizeOwnInvoices(state.firms);
-  const accounts = new Map(state.firms.map((f) => [f.id, receivables(f)]));
   return `
     <div class="firm-list-page own-invoices-page">
       <div class="list-page-head">
@@ -134,30 +134,22 @@ function renderAllOwnInvoicesView() {
                 <th class="col-title">Tytuł</th>
                 <th class="col-number">Nr FV</th>
                 <th class="col-amount">Kwota</th>
-                <th>Firma</th>
-                <th class="col-kind">Status</th>
+                <th class="col-firm">Firma</th>
                 <th class="col-actions">Akcje</th>
               </tr>
             </thead>
             <tbody>
-              ${allOwn.map(({ invoice, firm }, i) => {
-                const item = accounts.get(firm.id).byKey.get('invoice:' + invoice.id);
-                const statusLabel = invoicePaymentLabel(invoice, item);
-                const statusTone = item?.remainingCents ? 'tone-amber' : 'tone-mint';
-                return `
+              ${allOwn.map(({ invoice, firm }, i) => `
                 <tr>
-                  <td class="col-lp">${i + 1}</td>
-                  <td class="col-date">${formatDate(getInvoiceDate(invoice))}</td>
-                  <td class="col-title">
+                  <td class="col-lp" data-label="Lp.">${i + 1}</td>
+                  <td class="col-date" data-label="Data">${formatDate(getInvoiceDate(invoice))}</td>
+                  <td class="col-title" data-label="Tytuł">
                     <strong>${escapeHtml(invoice.title || '-')}</strong>
                   </td>
-                  <td class="col-number">${escapeHtml(invoice.number || '-')}</td>
-                  <td class="col-amount">${formatCurrency(invoice.amount)}</td>
-                  <td>${escapeHtml(firmDisplayName(firm))}</td>
-                  <td class="col-kind">
-                    <span class="${statusTone}">${statusLabel}</span>
-                  </td>
-                  <td class="col-actions">
+                  <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
+                  <td class="col-amount" data-label="Kwota">${formatCurrency(invoice.amount)}</td>
+                  <td class="col-firm" data-label="Firma">${escapeHtml(firmDisplayName(firm))}</td>
+                  <td class="col-actions" data-label="Akcje">
                     <div class="actions-dropdown">
                       <button class="mini-button actions-toggle" type="button" data-action="toggle-global-actions" data-inv="${invoice.id}" data-firm="${firm.id}" title="Akcje">⋯</button>
                       <div class="actions-menu" data-global-actions-menu="${invoice.id}">
@@ -169,7 +161,7 @@ function renderAllOwnInvoicesView() {
                     </div>
                   </td>
                 </tr>
-              `;}).join('')}
+              `).join('')}
             </tbody>
           </table>
         </div>
@@ -207,14 +199,20 @@ function renderInvoiceRow(invoice, index, showActions, item) {
       <td class="col-lp" data-label="Lp.">${index + 1}</td>
       <td class="col-date" data-label="Data">${formatDate(getInvoiceDate(invoice))}</td>
       <td class="col-title" data-label="Tytuł">
-        <strong>${escapeHtml(invoice.title || invoice.vendor || invoice.number || '-')}</strong>
-        ${invoice.kind === 'external' && invoice.vendor ? `<span class="table-subline">${escapeHtml(invoice.vendor)}</span>` : ''}
-        <span class="table-subline">${paymentLabel}</span>
-        ${budgetFlag}
+        <div>
+          <strong>${escapeHtml(invoice.title || invoice.vendor || invoice.number || '-')}</strong>
+          ${invoice.kind === 'external' && invoice.vendor && invoice.title ? `<span class="table-subline">${escapeHtml(invoice.vendor)}</span>` : ''}
+          <span class="table-subline">${paymentLabel}</span>
+          ${budgetFlag}
+        </div>
       </td>
       <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
-      <td class="col-amount" data-label="Kwota">${formatCurrency(invoice.skipAccounting ? 0 : invoice.amount)}
-        ${invoice.skipAccounting ? `<span class="table-subline">Na fakturze: ${formatCurrency(invoice.amount)}</span>` : ''}</td>
+      <td class="col-amount" data-label="Kwota">
+        <div>
+          ${formatCurrency(invoice.skipAccounting ? 0 : invoice.amount)}
+          ${invoice.skipAccounting ? `<span class="table-subline">Na fakturze: ${formatCurrency(invoice.amount)}</span>` : ''}
+        </div>
+      </td>
       <td class="col-kind" data-label="Typ">
         <span class="kind-badge kind-${invoice.kind}" title="${escapeHtml(kindTitle)}">${kindLabel}</span>
       </td>
@@ -252,11 +250,11 @@ export function renderInvoiceTable(invoices, emptyMessage, showActions = false, 
           <tr>
             <th class="col-lp">Lp.</th>
             <th class="col-date">Data</th>
-            <th class="col-title">Tytul</th>
+            <th class="col-title">Tytuł</th>
             <th class="col-number">Nr FV</th>
             <th class="col-amount">Kwota</th>
             <th class="col-kind">Z/W</th>
-            <th class="col-actions">Akcje</th>
+            ${showActions ? '<th class="col-actions">Akcje</th>' : ''}
           </tr>
         </thead>
         <tbody>
@@ -265,7 +263,7 @@ export function renderInvoiceTable(invoices, emptyMessage, showActions = false, 
             return invoices.map((invoice, index) => {
               const month = getInvoiceMonthKey(invoice);
               const separator = groupByMonth && month !== currentMonth
-                ? `<tr class="month-separator-row"><td colspan="7">${monthLabel(month)}</td></tr>`
+                ? `<tr class="month-separator-row"><td colspan="${showActions ? 7 : 6}">${monthLabel(month)}</td></tr>`
                 : '';
               currentMonth = month;
               return separator + renderInvoiceRow(invoice, index, showActions, account.byKey.get('invoice:' + invoice.id));
@@ -650,6 +648,7 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
       showError('Nie znaleziono faktury do edycji.');
       return;
     }
+    const previousInvoice = storedInvoice ? invoiceOperationDetails(storedInvoice) : null;
     const previousFirm = structuredClone(company);
     const previousMonth = state.ui.selectedMonth;
     const invoice = storedInvoice || {
@@ -677,7 +676,7 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
       action: isEdit ? 'edit' : 'create',
       title: isEdit ? 'Zmieniono fakturę kosztową' : 'Dodano fakturę kosztową',
       amount,
-      meta: { period: monthLabel(month) },
+      meta: { invoice: invoiceOperationDetails(invoice), ...(previousInvoice ? { previousInvoice } : {}) },
     });
     try {
       persist();
@@ -747,7 +746,7 @@ async function deleteInvoice(id) {
     action: 'delete',
     title: invoice.kind === 'own' ? 'Usunięto fakturę własną' : 'Usunięto fakturę kosztową',
     amount: invoice.amount,
-    meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
+    meta: { invoice: invoiceOperationDetails(invoice) },
   });
 
   persist();
@@ -935,7 +934,7 @@ export function handleInvoiceClick(event) {
     return;
   }
   if (action === 'toggle-actions') {
-    const menu = document.querySelector(`[data-actions-menu="${target.dataset.id}"]`);
+    const menu = target.closest('.actions-dropdown')?.querySelector('.actions-menu');
     if (!menu) return;
     // Zamknij wszystkie inne menu
     document.querySelectorAll('.actions-menu.open').forEach((m) => {
@@ -1039,6 +1038,7 @@ export function handleInvoiceClick(event) {
     const invoice = findInvoice(target.dataset.id);
     if (!invoice) return;
     if (!window.confirm('Anulowac te fakture? Numer faktury zostanie zachowany, ale faktura zniknie z listy.')) return;
+    const previousInvoice = invoiceOperationDetails(invoice);
     invoice.status = 'cancelled';
     invoice.paidBy = null;
     firm.updatedAt = new Date().toISOString();
@@ -1047,7 +1047,7 @@ export function handleInvoiceClick(event) {
       action: 'cancel',
       title: 'Anulowano fakturę',
       amount: invoice.amount,
-      meta: { period: monthLabel(getInvoiceMonthKey(invoice)) },
+      meta: { invoice: invoiceOperationDetails(invoice), previousInvoice },
     });
     persist();
     // Zamknij menu

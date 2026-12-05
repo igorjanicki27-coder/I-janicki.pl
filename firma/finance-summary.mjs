@@ -29,22 +29,20 @@ export function financeSummary(firm, today) {
   return { account: ledger.account, totals: ledger.totals, budgetRows, deposits, refundDue: ledger.totals.refundDue };
 }
 
-export function financeInvoiceGroups(invoices, today) {
+export function financeInvoiceGroups(invoices) {
   const sorted = [...invoices].sort((a, b) => getInvoiceDate(b).localeCompare(getInvoiceDate(a))
     || String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
-  const month = today.slice(0, 7);
-  const current = sorted.filter((invoice) => getInvoiceMonthKey(invoice) === month);
-  const visible = new Set(current.length >= 3 ? current : sorted.slice(0, 3));
-  const pending = [];
+  // Keep invoices that still need a payment status at the top of the overview.
+  const pending = sorted.filter((invoice) => !invoice.skipAccounting && invoicePaymentMode(invoice) === 'unknown');
+  const pendingSet = new Set(pending);
+  const recent = [...pending, ...sorted.filter((invoice) => !pendingSet.has(invoice))].slice(0, 3);
+  const visible = new Set(recent);
   const months = new Map();
   for (const invoice of sorted) {
-    if (!invoice.skipAccounting && invoicePaymentMode(invoice) === 'unknown') {
-      pending.push(invoice);
-      continue;
-    }
-    const key = getInvoiceMonthKey(invoice);
-    if (!months.has(key)) months.set(key, { visible: [], hidden: [] });
-    months.get(key)[visible.has(invoice) ? 'visible' : 'hidden'].push(invoice);
+    if (visible.has(invoice)) continue;
+    const month = getInvoiceMonthKey(invoice);
+    if (!months.has(month)) months.set(month, []);
+    months.get(month).push(invoice);
   }
-  return { pending, months: [...months].sort(([a], [b]) => b.localeCompare(a)) };
+  return { recent, months: [...months].sort(([a], [b]) => b.localeCompare(a)) };
 }
