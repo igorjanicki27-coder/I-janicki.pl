@@ -17,7 +17,7 @@ import {
   payerLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=22';
+} from './logic.js?v=23';
 import {
   createEmptyState,
   deleteAttachment,
@@ -26,8 +26,8 @@ import {
   saveState,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=36';
-import { normalizeCompensationReminder } from './compensation-reminders.mjs?v=2';
+} from './storage.js?v=37';
+import { normalizeCompensationReminder } from './compensation-reminders.mjs?v=3';
 import { openInvoicePreview } from './invoice.js?v=26';
 
 const root = document.getElementById('app');
@@ -1245,9 +1245,12 @@ function openFirmModal(firm = null) {
       phone: String(data.get('phone') || '').trim(),
       domainExpiryDate: String(data.get('domainExpiryDate') || '').trim(),
       compensationReminder: normalizeCompensationReminder(firm?.compensationReminder),
+      compensationSchedule: firm?.compensationSchedule || [],
+      compensationPayments: firm?.compensationPayments || {},
       notes: String(data.get('notes') || '').trim(),
       months: firm?.months || [],
       adBudgetEntries: firm?.adBudgetEntries || [],
+      compensationEntries: firm?.compensationEntries || [],
       balanceEntries: firm?.balanceEntries || [],
       walletEntries: firm?.walletEntries || [],
       expenses: firm?.expenses || [],

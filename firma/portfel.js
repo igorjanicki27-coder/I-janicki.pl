@@ -7,11 +7,11 @@ import {
   monthLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=22';
+} from './logic.js?v=25';
 import {
   getAttachment,
   syncFromCloud,
-} from './storage.js?v=36';
+} from './storage.js?v=38';
 import {
   icon,
   escapeHtml,
@@ -27,12 +27,11 @@ import {
   modalActions,
   updateTopbar,
   renderFabMenu,
-  openEditMonthPicker,
   navigateTo,
   restoreContext,
   initSyncIndicator,
   appendFirmHistory,
-} from './core.js?v=46';
+} from './core.js?v=49';
 
 let state = initializeState();
 restoreContext(state);
@@ -49,7 +48,7 @@ document.querySelector('.back-to-company')?.addEventListener('click', () => {
   state.ui.selectedFirmId = null;
   state.ui.activeGlobalTab = 'firms';
   persistState(state);
-  window.location.href = 'przeglad.html';
+  window.location.href = 'budzet.html';
 });
 
 function persist() {
@@ -261,9 +260,9 @@ function handleClick(event) {
 
   if (action === 'close-modal') return closeModal();
   if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'overview';
+    state.ui.activeTab = target.dataset.tab || 'budget';
     persist();
-    return navigateTo('przeglad.html', state);
+    return navigateTo('budzet.html', state);
   }
   if (action === 'finance-nav') {
     var value = target.dataset.tab || '';
@@ -272,7 +271,7 @@ function handleClick(event) {
     if (value === 'compensation') {
       state.ui.activeTab = 'compensation';
       persist();
-      return navigateTo('przeglad.html', state);
+      return navigateTo('budzet.html', state);
     }
     return;
   }
@@ -319,7 +318,7 @@ function render() {
   firm = getSelectedFirm(state);
   if (!firm) {
     state.ui.selectedFirmId = null;
-    window.location.href = 'przeglad.html';
+    window.location.href = 'budzet.html';
     return;
   }
   try {
@@ -356,7 +355,7 @@ document.body.addEventListener('change', function(event) {
 if (sessionStorage.getItem('ijanicki_firma_loggedIn') !== 'true') {
   window.location.href = 'index.html';
 } else if (!firm) {
-  window.location.href = 'przeglad.html';
+  window.location.href = 'budzet.html';
 } else {
   initSyncIndicator();
   syncFromCloud().then(() => {

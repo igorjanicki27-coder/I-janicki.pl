@@ -23,8 +23,6 @@
     />
   </noscript>
   <link rel="stylesheet" href="./styles.css?v=46" />
-  <link rel="stylesheet" href="/assets/quick-call.css?v=2">
-  <script defer src="/assets/quick-call.js?v=2" data-placement="left"></script>
 </head>
 <body>
   <div class="page-shell">
@@ -141,7 +139,7 @@
         if (result.success) {
           sessionStorage.removeItem('ijanicki_firma_activeFirm');
           sessionStorage.removeItem('ijanicki_firma_activeMonth');
-          window.location.href = 'przeglad.html';
+          window.location.href = 'budzet.html';
           return;
         }
 
@@ -190,7 +188,7 @@
       document.getElementById('gotoFirmsBtn').addEventListener('click', () => {
         sessionStorage.removeItem('ijanicki_firma_activeFirm');
         sessionStorage.removeItem('ijanicki_firma_activeMonth');
-        window.location.href = 'przeglad.html';
+        window.location.href = 'budzet.html';
       });
 
       document.getElementById('logoutBtn').addEventListener('click', () => {

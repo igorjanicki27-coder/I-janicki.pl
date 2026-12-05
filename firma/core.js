@@ -3,15 +3,12 @@ import {
   categoryLabel,
   currentMonthKey,
   formatCurrency,
-  formatDate,
+  getBudgetExpenses,
   getMonthRow,
-  summarizeLedgerScope,
-  monthFromDate,
   monthLabel,
-  payerLabel,
   roundCurrency,
   uid,
-} from './logic.js?v=22';
+} from './logic.js?v=25';
 import {
   createEmptyState,
   loadState,
@@ -20,8 +17,9 @@ import {
   onSyncChange,
   setSyncFirm,
   flushSync,
-} from './storage.js?v=36';
-import { getCompensationReminderStatus } from './compensation-reminders.mjs?v=2';
+} from './storage.js?v=38';
+import { getBudgetPlan, getBudgetSpent } from './budget-schedule.mjs?v=1';
+import { getCompensationReminderStatus, warsawDateKey } from './compensation-reminders.mjs?v=3';
 import { overduePostTabs as findOverduePostTabs } from './post-schedule.mjs?v=3';
 import { loadFirmPostCollections } from './post-storage.js?v=13';
 
@@ -71,7 +69,7 @@ export function initializeState() {
   if (!state.ui) {
     state.ui = createEmptyState().ui;
   }
-  state.ui.activeTab ||= 'overview';
+  state.ui.activeTab ||= 'budget';
   state.ui.activeMonthTab ||= 'overview';
   state.ui.activeInvoiceTab ||= 'own';
   state.ui.invoiceStatusFilter ||= 'all';
@@ -160,8 +158,8 @@ export function getSettlementMeta(value) {
   const amount = roundCurrency(Math.abs(value || 0));
   if (value > 0) {
     return {
-      label: 'Klient ma do zapłaty',
-      shortLabel: 'Klient ma do zapłaty',
+      label: 'Łącznie do zapłaty',
+      shortLabel: 'Łącznie do zapłaty',
       amount,
       tone: 'rose',
       badgeClass: 'is-negative',
@@ -402,7 +400,7 @@ export function renderSyncIndicator() {
 
 /**
  * Rejestruje live-update wskaźnika synchronizacji.
- * Wywołaj raz przy inicjalizacji strony (przeglad.js, faktury.js, portfel.js).
+ * Wywołaj raz przy inicjalizacji strony (budzet.js, faktury.js, portfel.js).
  */
 export function initSyncIndicator() {
   // Live-update wskaźnika
@@ -461,7 +459,16 @@ export function updateTopbar(state, activeTab) {
   setSyncFirm(firm.id);
 
   const { ledger, selectedMonth } = ensureSelectedMonth(firm, state);
-  const availableBalance = ledger.totals.adBalance || 0;
+  const today = warsawDateKey();
+  const year = Number(today.slice(0, 4));
+  const { schedule, activePeriod, annualAmountCents } = getBudgetPlan(firm, year, today);
+  const expenses = getBudgetExpenses(firm, year);
+  const periodSpent = activePeriod ? getBudgetSpent(expenses, activePeriod) : 0;
+  const periodBalance = activePeriod ? activePeriod.amountCents - periodSpent : null;
+  const annualSpent = getBudgetSpent(expenses);
+  const annualBalance = annualAmountCents - annualSpent;
+  const annualIsUsed = schedule?.frequency === 'annual' && annualSpent > 0 && annualBalance <= 0;
+  const { totalUnpaidOwnInvoices, totalOutstandingCompensation } = ledger.totals;
   const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
   const financeValue = activeTab === 'invoices' || activeTab === 'balance' || activeTab === 'compensation'
     ? activeTab
@@ -483,7 +490,7 @@ export function updateTopbar(state, activeTab) {
           </select>
         </label>
         <div class="tab-row">
-          <button class="tab-button ${activeTab === 'overview' ? 'is-active' : ''}" type="button" data-action="switch-firm-tab" data-tab="overview">Przegląd</button>
+          <button class="tab-button ${activeTab === 'budget' ? 'is-active' : ''}" type="button" data-action="switch-firm-tab" data-tab="budget">Budżet</button>
           <button class="tab-button ${activeTab === 'posts' ? 'is-active' : ''} ${overduePostTabs.length ? 'has-alert' : ''}" type="button" data-action="switch-firm-tab" data-tab="posts" title="${overduePostTabs.length ? escapeHtml(postAlertText) : ''}" aria-label="${escapeHtml(postAlertText)}">Posty<span class="tab-alert-count" ${overduePostTabs.length ? '' : 'hidden'}>${overduePostTabs.length}</span></button>
         </div>
       </div>
@@ -491,23 +498,40 @@ export function updateTopbar(state, activeTab) {
         <div class="tab-row finance-tabs" role="navigation" aria-label="Finanse">
           <button class="tab-button ${financeValue === 'invoices' ? 'is-active' : ''}" type="button" data-action="finance-nav" data-tab="invoices">Faktury</button>
           <button class="tab-button ${financeValue === 'balance' ? 'is-active' : ''}" type="button" data-action="finance-nav" data-tab="balance">Rozrachunek</button>
-          <button class="tab-button ${financeValue === 'compensation' ? 'is-active' : ''} ${hasCompensationAlert ? 'has-alert' : ''}" type="button" data-action="finance-nav" data-tab="compensation" ${hasCompensationAlert ? 'title="Brakuje wynagrodzenia za termin płatności"' : ''}>Wynagrodzenia</button>
+          <button class="tab-button ${financeValue === 'compensation' ? 'is-active' : ''} ${hasCompensationAlert ? 'has-alert' : ''}" type="button" data-action="finance-nav" data-tab="compensation" ${hasCompensationAlert ? 'title="Zaległe płatności wynagrodzeń"' : ''}>Wynagrodzenia</button>
         </div>
       </div>
       <div class="topbar-spacer"></div>
       <div class="topbar-metrics">
-        <div class="saldo-badge ${settlement.badgeClass}">
-          <span class="saldo-label">${settlement.shortLabel}</span>
-          <strong class="saldo-value">${formatCurrency(settlement.amount)}</strong>
+        <div class="saldo-badge receivables-badge">
+          <div class="receivables-badge-row ${settlement.badgeClass === 'is-negative' ? 'is-due' : ''}">
+            <span class="saldo-label">${settlement.shortLabel}</span>
+            <strong class="saldo-value">${formatCurrency(settlement.amount)}</strong>
+          </div>
+          <div class="receivables-badge-row ${totalUnpaidOwnInvoices > 0 ? 'is-due' : ''}">
+            <span class="saldo-label">Nieopłacone faktury</span>
+            <strong class="saldo-value">${formatCurrency(totalUnpaidOwnInvoices)}</strong>
+          </div>
+          <div class="receivables-badge-row ${totalOutstandingCompensation > 0 ? 'is-due' : ''}">
+            <span class="saldo-label">Nieopłacone wynagrodzenie</span>
+            <strong class="saldo-value">${formatCurrency(totalOutstandingCompensation)}</strong>
+          </div>
         </div>
-        <div class="do-wydania-badge ${availableBalance < 0 ? 'is-negative' : 'is-positive'}">
-          <span class="do-wydania-label">Reklama</span>
-          <strong class="do-wydania-value">${formatCurrency(availableBalance)}</strong>
+        <div class="do-wydania-badge budget-badge">
+          ${schedule?.frequency === 'annual' ? '' : `
+            <div class="budget-badge-row ${periodSpent > 0 && periodBalance <= 0 ? 'is-used' : ''}">
+              <span class="do-wydania-label">Budżet okres</span>
+              <strong class="do-wydania-value">${periodBalance === null ? '—' : formatCurrency(periodBalance / 100)}</strong>
+            </div>`}
+          <div class="budget-badge-row ${annualIsUsed ? 'is-used' : ''}">
+            <span class="do-wydania-label">Budżet rok</span>
+            <strong class="do-wydania-value">${formatCurrency(annualBalance / 100)}</strong>
+          </div>
         </div>
       </div>
       <div class="topbar-controls">
         ${renderSyncIndicator()}
-        ${ledger.rows.length > 0 ? `
+        ${activeTab !== 'budget' && ledger.rows.length > 0 ? `
         <div class="month-picker">
           <select data-action="select-month-dropdown" aria-label="Wybierz miesiąc">
             <option value="__all__" ${selectedMonth === '__all__' ? 'selected' : ''}>Razem</option>
@@ -529,7 +553,7 @@ export function updateTopbar(state, activeTab) {
   if (activeTab !== 'posts') refreshPostAlertFromFirestore(state, firm.id);
 }
 
-// --- Firm List (shared by przeglad and other pages) ---
+// --- Firm List (shared by the company pages) ---
 export function renderFirmList(state) {
   const totalUnpaid = state.firms.reduce((acc, firm) => acc + countUnpaidInvoices(firm), 0);
   return `
@@ -628,7 +652,7 @@ export function navigateTo(page, state) {
   if (state.ui.selectedFirmId) {
     sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId);
     sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
-    sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'overview');
+    sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'budget');
   }
   window.location.href = page;
 }
@@ -641,124 +665,6 @@ export function restoreContext(state) {
   if (firmId && state.firms.some(f => f.id === firmId)) {
     state.ui.selectedFirmId = firmId;
     state.ui.selectedMonth = month || null;
-    state.ui.activeTab = tab || 'overview';
+    state.ui.activeTab = tab === 'overview' ? 'budget' : tab || 'budget';
   }
-}
-
-// --- Edit month (2-step modal from dropdown) ---
-export function findMonthConfig(state, month) {
-  return getSelectedFirm(state)?.months.find((item) => item.month === month) || null;
-}
-
-/**
- * 2-krokowy modal edycji miesiaca wywolywany z dropdowna ("Edytuj miesiac...").
- * Krok 1: wybor miesiaca z listy.
- * Krok 2: formularz edycji wybranego miesiaca.
- */
-export function openEditMonthPicker(state, renderFn) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-
-  const rows = calculateFirmLedger(firm).rows;
-
-  if (rows.length === 0) {
-    openModal('Edytuj miesiac', '<p class="empty-msg">Brak miesiecy do edycji.</p>');
-    return;
-  }
-
-  const monthRows = rows.map((r) => `
-    <div class="month-edit-row" data-action="select-edit-month" data-month="${r.month}">
-      <span class="month-edit-label">${r.label}</span>
-      <button class="mini-button" type="button">Edytuj</button>
-    </div>
-  `).join('');
-
-  openModal('Edytuj miesiac', `
-    <div class="edit-month-step1">
-      <p class="eyebrow">Krok 1 z 2</p>
-      <h3>Wybierz miesiac do edycji</h3>
-      <div class="month-edit-list">${monthRows}</div>
-    </div>
-  `);
-
-  // Delegacja klikniecia na wierszach listy miesiecy
-  const body = document.querySelector('.modal-body');
-  if (!body) return;
-  body.addEventListener('click', function stepHandler(e) {
-    const row = e.target.closest('[data-action="select-edit-month"]');
-    if (!row) return;
-    body.removeEventListener('click', stepHandler);
-    showMonthEditStep2(state, row.dataset.month, renderFn);
-  });
-}
-
-/** Krok 2 – formularz edycji wybranego miesiaca */
-function showMonthEditStep2(state, month, renderFn) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const existing = findMonthConfig(state, month);
-  if (!existing) return;
-
-  const formContent = `
-    <div class="edit-month-step2">
-      <p class="eyebrow">Krok 2 z 2</p>
-      <h3>Edytuj: ${monthLabel(month)}</h3>
-      <form id="monthForm" class="form-grid">
-        <div class="form-row">
-          ${monthYearFields('month', existing.month)}
-          ${labeledInput({ name: 'budget', label: 'Budżet reklamowy', type: 'number', value: existing.budget ?? '', min: '0', required: true })}
-        </div>
-        <div class="modal-actions is-split">
-          <button class="ghost-button tone-danger" type="button" data-action="delete-month-from-modal" data-month="${month}">Usun miesiac</button>
-          <div class="modal-actions-group">
-            <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-            <button class="primary-button" type="submit">Zapisz miesiac</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  `;
-
-  const modalBody = document.querySelector('.modal-body');
-  if (!modalBody) return;
-  modalBody.innerHTML = formContent;
-
-  const form = document.getElementById('monthForm');
-
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const data = new FormData(form);
-    const monthVal = readMonthYear(data, 'month');
-
-    // Blokada duplikatow (przy zmianie miesiaca na inny)
-    if (monthVal !== month && firm.months.some(m => m.month === monthVal && m.id !== existing.id)) {
-      alert('Ten miesiac juz istnieje.');
-      return;
-    }
-
-    const monthEntry = {
-      id: existing.id || uid(),
-      month: monthVal,
-      budget: roundCurrency(data.get('budget')),
-      compensationPercent: existing.compensationPercent ?? 0,
-      updatedAt: new Date().toISOString(),
-    };
-
-    firm.months = [
-      ...firm.months.filter((item) => item.month !== monthVal && item.id !== monthEntry.id),
-      monthEntry,
-    ].sort((a, b) => a.month.localeCompare(b.month));
-    firm.updatedAt = new Date().toISOString();
-    state.ui.selectedMonth = monthVal;
-    state.ui.activeMonthTab = 'overview';
-    persistState(state);
-    // Aktualizuj sessionStorage, aby odswiezenie strony nie cofnęło zmiany
-    if (state.ui.selectedFirmId) {
-      sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId);
-      sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
-      sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'overview');
-    }
-    closeModal();
-    renderFn();
-  });
 }

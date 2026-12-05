@@ -1,7 +1,12 @@
 import { ensureFirmyAdminSession, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=20';
-import { normalizeCompensationReminder } from './compensation-reminders.mjs?v=2';
+import {
+  normalizeCompensationPayments,
+  normalizeCompensationReminder,
+  normalizeCompensationSchedule,
+} from './compensation-reminders.mjs?v=3';
 import { normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { filterDeletedPostCollections, mergeDeletedPostTabs } from './post-state.mjs?v=1';
+import { normalizeBudgetSchedules } from './budget-schedule.mjs?v=1';
 
 const STORAGE_KEY = 'ijanicki_firma_state_v1';
 const FIRESTORE_STATE_DOC = 'firmy_settings/state';
@@ -55,6 +60,7 @@ const RETRY_DELAY_MS = 2000;
 
 let syncTimer = null;
 let pendingSave = null;
+let firestoreWrites = Promise.resolve();
 
 function currentIso() {
   return new Date().toISOString();
@@ -78,7 +84,12 @@ function scheduleFirestoreSync(state) {
   }, 500);
 }
 
-async function flushToFirestore(state, attempt = 1) {
+function flushToFirestore(state) {
+  firestoreWrites = firestoreWrites.then(() => writeStateToFirestore(state));
+  return firestoreWrites;
+}
+
+async function writeStateToFirestore(state, attempt = 1) {
   try {
     await ensureFirmyAdminSession();
     await setSetting(FIRESTORE_STATE_DOC, {
@@ -99,7 +110,7 @@ async function flushToFirestore(state, attempt = 1) {
       notifySyncListeners();
       // Retry po opóźnieniu
       await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS * attempt));
-      return flushToFirestore(state, attempt + 1);
+      return writeStateToFirestore(state, attempt + 1);
     }
     // Wyczerpano próby
     syncStatus.state = 'error';
@@ -145,7 +156,7 @@ export function createEmptyState() {
     ui: {
       selectedFirmId: null,
       selectedMonth: null,
-      activeTab: 'overview',
+      activeTab: 'budget',
       activeMonthTab: 'overview',
       activeInvoiceTab: 'own',
       activePostTabId: null,
@@ -203,6 +214,9 @@ function normalizeFirm(firm) {
     phone: firm.phone || '',
     domainExpiryDate: String(firm.domainExpiryDate || '').slice(0, 10),
     compensationReminder: normalizeCompensationReminder(firm.compensationReminder),
+    compensationSchedule: normalizeCompensationSchedule(firm.compensationSchedule),
+    compensationPayments: normalizeCompensationPayments(firm.compensationPayments),
+    budgetSchedules: normalizeBudgetSchedules(firm.budgetSchedules),
     notes: firm.notes || '',
     months: months.map((month) => ({
       id: month.id,
@@ -266,6 +280,7 @@ function normalizeFirm(firm) {
       number: invoice.number || '',
       month: invoice.month || null,
       issueDate: invoice.issueDate || null,
+      recordedDate: invoice.recordedDate || null,
       saleDate: invoice.saleDate || null,
       dueDate: invoice.dueDate || null,
       status: invoice.status || 'issued',

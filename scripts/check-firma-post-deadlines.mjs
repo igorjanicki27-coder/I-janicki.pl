@@ -1,7 +1,6 @@
-import {
-  compensationFrequencyLabel,
-  getCompensationReminderStatus,
-} from '../firma/compensation-reminders.mjs';
+import { pathToFileURL } from 'node:url';
+import { getCompensationReminderStatus } from '../firma/compensation-reminders.mjs';
+import { calculateFirmLedger, formatCurrency } from '../firma/logic.js';
 import { postTodayKey as warsawTodayKey } from '../firma/post-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
 import { filterDeletedPostCollections, mergeDeletedPostTabs, mergePostRecords } from '../firma/post-state.mjs';
@@ -48,11 +47,6 @@ function formatDatePl(value) {
   ].join('/');
 }
 
-function formatPeriodPl(value) {
-  const [year, month] = String(value || '').split('-');
-  return year && month ? `${month}/${year}` : String(value || '');
-}
-
 function firmName(firm) {
   return (firm && (firm.displayName || firm.name)) || 'Firma bez nazwy';
 }
@@ -74,25 +68,30 @@ function findDomainExpiryReminders(state) {
   return reminders;
 }
 
-function findCompensationReminders(state) {
-  const reminders = [];
-  const today = warsawTodayKey();
-  for (const firm of state.firms || []) {
-    const status = getCompensationReminderStatus(firm, today);
-    const sentKeys = new Set(Array.isArray(firm.compensationReminderKeys) ? firm.compensationReminderKeys : []);
-    for (const dueItem of status.overdueItems) {
-      if (!dueItem.shouldSendToday) continue;
-      const reminderKey = `compensation:${dueItem.dueDate}:${today}`;
-      if (sentKeys.has(reminderKey)) continue;
-      reminders.push({
-        firm,
-        settings: status.settings,
-        dueItem,
-        reminderKey,
-      });
-    }
-  }
-  return reminders;
+export function findCompensationReminders(firms, today) {
+  if (new Date(today).getUTCDay() !== 1) return [];
+  const reminderKey = `compensation-weekly:${today}`;
+  return firms.flatMap((firm) => {
+    if (firm.compensationReminderKeys?.includes(reminderKey)) return [];
+    const { overdueItems, overdueTotalCents } = getCompensationReminderStatus(firm, today);
+    return overdueItems.length ? [{
+      firm,
+      reminderKey,
+      overdueCount: overdueItems.length,
+      overdueTotalCents,
+      oldestDueDate: overdueItems[0].dueDate,
+    }] : [];
+  });
+}
+
+export function findSettlementReminders(firms, today) {
+  if (new Date(today).getUTCDay() !== 1) return [];
+  const reminderKey = `settlement-weekly:${today}`;
+  return firms.flatMap((firm) => {
+    if (firm.settlementReminderKeys?.includes(reminderKey)) return [];
+    const amountDue = calculateFirmLedger(firm, today).totals.totalSettlementNet;
+    return amountDue > 0 ? [{ firm, amountDue, reminderKey }] : [];
+  });
 }
 
 function base64Url(input) {
@@ -262,6 +261,7 @@ async function loadFirmPostCollections(idToken, firm) {
     compensationReminderKeys: Array.isArray(firmDoc.compensationReminderKeys)
       ? firmDoc.compensationReminderKeys
       : (firm.compensationReminderKeys || []),
+    settlementReminderKeys: Array.isArray(firmDoc.settlementReminderKeys) ? firmDoc.settlementReminderKeys : [],
     ...filterDeletedPostCollections({
       deletedPostTabs: mergeDeletedPostTabs(firm, firmDoc),
       postTabs: mergePostRecords(tabs, Array.isArray(firm.postTabs) ? firm.postTabs : firmDocTabs),
@@ -270,9 +270,9 @@ async function loadFirmPostCollections(idToken, firm) {
   };
 }
 
-function buildReminderDigest(postDigest, domainReminders, compensationReminders) {
+export function buildReminderDigest(postDigest, domainReminders, compensationReminders, today = warsawTodayKey(), settlementReminders = []) {
   const lines = [
-    `Podsumowanie przypomnień na ${warsawTodayKey()}`,
+    `Podsumowanie przypomnień na ${today}`,
     '',
   ];
 
@@ -289,15 +289,19 @@ function buildReminderDigest(postDigest, domainReminders, compensationReminders)
   }
 
   if (compensationReminders.length) {
-    lines.push('Wynagrodzenia wymagające uzupełnienia:');
-    compensationReminders.forEach((reminder, index) => {
-      const { firm, settings, dueItem } = reminder;
-      lines.push(`${index + 1}. Termin płatności wynagrodzenia przez firmę ${firmName(firm)}: ${formatDatePl(dueItem.dueDate)}.`);
-      lines.push(`   Okres: ${formatPeriodPl(dueItem.period)}`);
-      lines.push(`   Częstotliwość: ${compensationFrequencyLabel(settings.frequency)}`);
-      lines.push(`   Nie dodano wynagrodzenia w zakładce Wynagrodzenia.`);
-      lines.push('');
-    });
+    lines.push('Zaległe wynagrodzenia:');
+    for (const { firm, overdueCount, overdueTotalCents, oldestDueDate } of compensationReminders) {
+      lines.push(`- ${firmName(firm)} — zaległe okresy: ${overdueCount}, łączna kwota: ${formatCurrency(overdueTotalCents / 100)}, najstarszy termin: ${formatDatePl(oldestDueDate)}.`);
+    }
+    lines.push('');
+  }
+
+  if (settlementReminders.length) {
+    lines.push('Rozrachunek z klientami:');
+    for (const { firm, amountDue } of settlementReminders) {
+      lines.push(`- ${firmName(firm)} — do zapłaty: ${formatCurrency(amountDue)}.`);
+    }
+    lines.push('');
   }
 
   if (postDigest.reminders.length) {
@@ -448,9 +452,9 @@ async function sendWeb3FormsMail({ subject, message }) {
   }
 }
 
-async function sendReminderDigest(postDigest, domainReminders, compensationReminders) {
-  const total = postDigest.reminders.length + domainReminders.length + compensationReminders.length;
-  const message = buildReminderDigest(postDigest, domainReminders, compensationReminders);
+async function sendReminderDigest(postDigest, domainReminders, compensationReminders, today, settlementReminders) {
+  const total = postDigest.reminders.length + domainReminders.length + compensationReminders.length + settlementReminders.length;
+  const message = buildReminderDigest(postDigest, domainReminders, compensationReminders, today, settlementReminders);
   const subject = total ? `Firma - przypomnienia (${total})` : 'Firma - publikacje na bieżąco';
 
   if (hasSmtpConfig()) {
@@ -475,22 +479,23 @@ async function sendReminderDigest(postDigest, domainReminders, compensationRemin
   await sendWeb3FormsMail({ subject, message });
 }
 
-async function markReminderSent(idToken, firmId, existingKeys, reminderKeys, fieldName = 'postReminderKeys') {
-  const nextKeys = Array.from(new Set([...(existingKeys || []), ...reminderKeys]));
-  await requestJson(`${FIRESTORE_BASE}/firmy_clients/${firmId}?updateMask.fieldPaths=${fieldName}&updateMask.fieldPaths=updatedAt`, {
+async function markFirmRemindersSent(idToken, firm, reminders) {
+  const keysByField = Map.groupBy(reminders, (reminder) => reminder.fieldName);
+  const fields = { updatedAt: { stringValue: new Date().toISOString() } };
+  for (const [fieldName, items] of keysByField) {
+    const keys = new Set([...(firm[fieldName] || []), ...items.map((item) => item.reminderKey)]);
+    fields[fieldName] = toStringArrayValue([...keys]);
+  }
+  const url = new URL(`${FIRESTORE_BASE}/firmy_clients/${firm.id}`);
+  for (const fieldName of Object.keys(fields)) url.searchParams.append('updateMask.fieldPaths', fieldName);
+  await requestJson(url.href, {
     method: 'PATCH',
     headers: {
       Authorization: `Bearer ${idToken}`,
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({
-      fields: {
-        [fieldName]: toStringArrayValue(nextKeys),
-        updatedAt: { stringValue: new Date().toISOString() },
-      },
-    }),
+    body: JSON.stringify({ fields }),
   });
-  return nextKeys;
 }
 
 async function main() {
@@ -515,13 +520,14 @@ async function main() {
   const today = warsawTodayKey();
   const postDigest = getPostReminderDigest(firms, today);
   const domainReminders = findDomainExpiryReminders({ firms });
-  const compensationReminders = findCompensationReminders({ firms });
+  const compensationReminders = findCompensationReminders(firms, today);
+  const settlementReminders = findSettlementReminders(firms, today);
   const postReminders = postDigest.allClear ? [postDigest.allClear] : postDigest.reminders;
 
-  console.log(`Reminder scan for ${today}: ${firms.length} firms, ${postDigest.reminders.length} publication reminders, ${domainReminders.length} domain reminders, ${compensationReminders.length} compensation reminders, all clear: ${Boolean(postDigest.allClear)}.`);
-  if (!postReminders.length && !domainReminders.length && !compensationReminders.length) return;
+  console.log(`Reminder scan for ${today}: ${firms.length} firms, ${postDigest.reminders.length} publication reminders, ${domainReminders.length} domain reminders, ${compensationReminders.length} compensation reminders, ${settlementReminders.length} settlement reminders, all clear: ${Boolean(postDigest.allClear)}.`);
+  if (!postReminders.length && !domainReminders.length && !compensationReminders.length && !settlementReminders.length) return;
 
-  await sendReminderDigest(postDigest, domainReminders, compensationReminders);
+  await sendReminderDigest(postDigest, domainReminders, compensationReminders, today, settlementReminders);
 
   const sent = [
     ...postReminders.map((reminder) => ({
@@ -539,17 +545,22 @@ async function main() {
       reminderKey: reminder.reminderKey,
       fieldName: 'compensationReminderKeys',
     })),
+    ...settlementReminders.map((reminder) => ({
+      firmId: reminder.firm.id,
+      reminderKey: reminder.reminderKey,
+      fieldName: 'settlementReminderKeys',
+    })),
   ];
+  const sentByFirm = Map.groupBy(sent, (item) => item.firmId);
   for (const firm of firms) {
-    for (const fieldName of ['postReminderKeys', 'domainReminderKeys', 'compensationReminderKeys']) {
-      const keys = sent.filter((item) => item.firmId === firm.id && item.fieldName === fieldName)
-        .map((item) => item.reminderKey);
-      if (keys.length) await markReminderSent(auth.idToken, firm.id, firm[fieldName], keys, fieldName);
-    }
+    const reminders = sentByFirm.get(firm.id);
+    if (reminders) await markFirmRemindersSent(auth.idToken, firm, reminders);
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

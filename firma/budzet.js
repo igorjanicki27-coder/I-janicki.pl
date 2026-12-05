@@ -1,30 +1,18 @@
 import {
-  calculateFirmLedger,
-  categoryLabel,
-  currentMonthKey,
-  EXPENSE_CATEGORIES,
   formatCurrency,
   formatDate,
-  getInvoiceMonthKey,
-  getMonthFinancialEntries,
-  getMonthRow,
-  getWalletEntryMonth,
-  summarizeLedgerScope,
+  getBudgetExpenses,
   monthFromDate,
   monthLabel,
-  PAYER_OPTIONS,
-  payerLabel,
   roundCurrency,
   uid,
-  VAT_OPTIONS,
-} from './logic.js?v=22';
+} from './logic.js?v=25';
 import {
-  deleteAttachment,
   getAttachment,
   loadState,
   syncFromCloud,
   flushSync,
-} from './storage.js?v=36';
+} from './storage.js?v=38';
 import {
   deletePost as deletePostDoc,
   deletePostTab as deletePostTabDoc,
@@ -42,31 +30,39 @@ import {
   initializeState,
   persistState,
   getSelectedFirm,
-  safeMonthValue,
   ensureSelectedMonth,
   setModalRoot,
   closeModal,
   openModal,
   labeledInput,
-  monthYearFields,
-  readMonthYear,
   textareaField,
   modalActions,
   updateTopbar,
   applyPostAlertState,
   renderFirmList,
-  renderFabMenu,
   navigateTo,
   restoreContext,
   initSyncIndicator,
   appendFirmHistory,
-} from './core.js?v=46';
+} from './core.js?v=49';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
+  changeCompensationSchedule,
+  compensationAmountCents,
   compensationFrequencyLabel,
-  getCompensationReminderStatus,
+  earliestCompensationChangeDate,
+  getCompensationPayments,
+  matchLegacyCompensationEntries,
   normalizeCompensationReminder,
-} from './compensation-reminders.mjs?v=2';
+  warsawDateKey,
+} from './compensation-reminders.mjs?v=3';
+import {
+  BUDGET_FREQUENCY_OPTIONS,
+  MAX_BUDGET_AMOUNT_CENTS,
+  getBudgetPeriods,
+  getBudgetPlan,
+  getBudgetSpent,
+} from './budget-schedule.mjs?v=1';
 import { openInvoicePreview } from './invoice.js?v=26';
 import { isIrregularPostFrequency, normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { isOpenIrregularPost, isPostDate, overduePostTabs, postSlots, postTodayKey } from './post-schedule.mjs?v=3';
@@ -74,11 +70,9 @@ import { markPostTabDeleted } from './post-state.mjs?v=1';
 
 // --- State ---
 let state = initializeState();
-const shouldRestoreFirmContext = shouldRestoreOverviewContext();
-applyOverviewEntryContext(state);
-if (!['overview', 'posts', 'compensation'].includes(state.ui.activeTab)) {
-  state.ui.activeTab = 'overview';
-}
+const shouldRestoreFirmContext = shouldRestorePanelContext();
+applyPanelEntryContext(state);
+
 // Gdy nie ma wybranej firmy, zawsze pokazuj liste firm (nigdy 'Moje faktury')
 if (!state.ui.selectedFirmId) {
   state.ui.activeGlobalTab = 'firms';
@@ -90,11 +84,13 @@ const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
 setModalRoot(modalRoot);
 let postYear = null;
+let budgetYear = null;
+let compensationUpcomingCount = 3;
 const postCollectionStatus = new Map();
 const postTitleSaves = new Map();
 const requestedPostTitles = new WeakMap();
 
-function shouldRestoreOverviewContext() {
+function shouldRestorePanelContext() {
   const navEntry = performance.getEntriesByType('navigation')[0];
   if (navEntry?.type === 'reload') {
     return Boolean(sessionStorage.getItem('ijanicki_firma_activeFirm'));
@@ -111,9 +107,10 @@ function shouldRestoreOverviewContext() {
   }
 }
 
-function applyOverviewEntryContext(nextState) {
+function applyPanelEntryContext(nextState) {
   if (shouldRestoreFirmContext) {
     restoreContext(nextState);
+    if (!['budget', 'posts', 'compensation'].includes(nextState.ui.activeTab)) nextState.ui.activeTab = 'budget';
     return;
   }
 
@@ -122,7 +119,7 @@ function applyOverviewEntryContext(nextState) {
   sessionStorage.removeItem('ijanicki_firma_activeTab');
   nextState.ui.selectedFirmId = null;
   nextState.ui.selectedMonth = '__all__';
-  nextState.ui.activeTab = 'overview';
+  nextState.ui.activeTab = 'budget';
   nextState.ui.activeGlobalTab = 'firms';
 }
 
@@ -142,7 +139,7 @@ function persist() {
   // Sync context to sessionStorage for other pages
   sessionStorage.setItem('ijanicki_firma_activeFirm', state.ui.selectedFirmId || '');
   sessionStorage.setItem('ijanicki_firma_activeMonth', state.ui.selectedMonth || '');
-  sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'overview');
+  sessionStorage.setItem('ijanicki_firma_activeTab', state.ui.activeTab || 'budget');
 }
 
 function persistAndFlush() {
@@ -171,40 +168,8 @@ async function tryPostCloudWrite(firm, operation, label) {
 }
 
 // --- Modal helpers ---
-function findMonthConfig(month) {
-  return getSelectedFirm(state)?.months.find((item) => item.month === month) || null;
-}
-
-function generateMonthOptions(firm, excludeMonth) {
-  var now = new Date();
-  var start = new Date(now.getFullYear() - 2, 0, 1);
-  var end = new Date(now.getFullYear() + 1, 11, 1);
-  var used = new Set((firm?.months || []).map(function(m) { return m.month; }));
-  var result = [];
-  for (var d = new Date(start); d <= end; d.setMonth(d.getMonth() + 1)) {
-    var key = d.toISOString().slice(0, 7);
-    if (key === excludeMonth || !used.has(key)) {
-      result.push({ value: key, label: monthLabel(key) });
-    }
-  }
-  if (excludeMonth && !result.some(function(o) { return o.value === excludeMonth; })) {
-    result.push({ value: excludeMonth, label: monthLabel(excludeMonth) });
-  }
-  result.sort(function(a, b) { return b.value.localeCompare(a.value); });
-  return result;
-}
-
-function firmMonthsOptions(firm) {
-  var months = [...(firm?.months || [])].sort(function(a, b) { return b.month.localeCompare(a.month); });
-  return months.map(function(m) { return { value: m.month, label: monthLabel(m.month) }; });
-}
-
 function findBalanceEntry(id) {
   return getSelectedFirm(state)?.balanceEntries.find((item) => item.id === id) || null;
-}
-
-function findAdBudgetEntry(id) {
-  return getSelectedFirm(state)?.adBudgetEntries?.find((item) => item.id === id) || null;
 }
 
 function findCompensationEntry(id) {
@@ -401,30 +366,6 @@ function normalizeTopicText(value) {
 // period filter helper
 // ---------------------------------------------------------------------------
 
-function walletTotalForPeriod(firm, selectedMonth) {
-  var entries = [...(firm.walletEntries || [])].filter(function(e) { return e.type === 'income'; });
-  var filtered = entries.filter(function(entry) {
-    if (selectedMonth === '__all__' || !selectedMonth) return true;
-    var p = entry.period || entry.date;
-    if (!p) return true;
-    var year = String(new Date().getFullYear());
-    if (selectedMonth === '__year__') {
-      return p.startsWith(year);
-    }
-    if (selectedMonth === '__quarter__') {
-      var now = new Date();
-      var q = Math.floor(now.getMonth() / 3);
-      var m1 = year + '-' + String(q * 3 + 1).padStart(2, '0');
-      var m2 = year + '-' + String(q * 3 + 2).padStart(2, '0');
-      var m3 = year + '-' + String(q * 3 + 3).padStart(2, '0');
-      return p.startsWith(m1) || p.startsWith(m2) || p.startsWith(m3);
-    }
-    return p.startsWith(selectedMonth);
-  });
-  return roundCurrency(filtered.reduce(function(acc, e) { return acc + e.amount; }, 0));
-}
-
-// --- Global helpers ---
 function findInvoiceGlobal(invoiceId, firmId) {
   const f = state.firms.find(function(x) { return x.id === firmId; });
   if (!f) return null;
@@ -567,264 +508,6 @@ function renderAllOwnInvoices() {
 }
 
 // --- Rendering ---
-function renderMonthList(ledger, selectedMonth) {
-  return `
-    <div class="table-wrap responsive-table-wrap">
-      <table class="data-table responsive-table">
-        <thead>
-          <tr>
-            <th>Miesiąc</th>
-            <th>Budżet reklamowy</th>
-            <th>Wydatki reklamowe</th>
-            <th>Saldo reklamy</th>
-            <th>Koszty moje</th>
-            <th>Wynagrodzenia</th>
-            <th>Wpłaty</th>
-            <th>Rozrachunek</th>
-            <th></th>
-          </tr>
-        </thead>
-        <tbody>
-          ${ledger.rows.map((row) => {
-            const settlement = getSettlementMeta(row.settlementNetChange);
-            return `
-            <tr class="${row.month === selectedMonth ? 'is-current-row' : ''}">
-              <td data-label="Miesiąc">
-                <button class="row-link strong-link" type="button" data-action="select-month" data-month="${row.month}">
-                  ${row.label}
-                </button>
-              </td>
-              <td data-label="Budżet reklamowy">${formatCurrency(row.budget)}</td>
-              <td data-label="Wydatki reklamowe">${formatCurrency(row.expensesTotal)}</td>
-              <td data-label="Saldo reklamy">
-                <span class="${row.expensesTotal > row.budget ? 'tone-amber' : 'tone-mint'}">${formatCurrency(roundCurrency((row.budget || 0) - (row.expensesTotal || 0)))}</span>
-                <span class="table-subline">Nie jest rozrachunkiem klienta</span>
-              </td>
-              <td data-label="Koszty moje">${formatCurrency(row.ownPaidExpenses || 0)}</td>
-              <td data-label="Wynagrodzenia">${formatCurrency(row.compensation || 0)}</td>
-              <td data-label="Wpłaty">${formatCurrency(row.paymentsReceived || 0)}</td>
-              <td data-label="Rozrachunek">
-                <div class="settlement-cell">
-                  <strong class="${settlement.textClass}">${settlement.shortLabel}</strong>
-                  <span class="table-subline">${formatCurrency(settlement.amount)}</span>
-                  <span class="table-subline">Koszty moje ${formatCurrency(row.ownPaidExpenses || 0)} + wynagrodzenia ${formatCurrency(row.compensation || 0)} - wpłaty ${formatCurrency(row.paymentsReceived || 0)}</span>
-                </div>
-              </td>
-              <td data-label="Akcje" class="table-actions">
-                <button class="mini-button" type="button" data-action="edit-month" data-month="${row.month}">${icon('edit')}</button>
-                <button class="mini-button tone-danger" type="button" data-action="delete-month" data-month="${row.month}">${icon('trash')}</button>
-              </td>
-            </tr>
-          `;
-          }).join('')}
-        </tbody>
-      </table>
-    </div>
-  `;
-}
-
-function renderOverviewHero({ eyebrow, title, settlement, adBalance, budget, expenses, payments }) {
-  const adIsNegative = adBalance < 0;
-  return `
-    <section class="overview-hero">
-      <div class="overview-hero-main overview-hero-main-${settlement.tone}">
-        <p class="eyebrow">${escapeHtml(eyebrow)}</p>
-        <h3>${escapeHtml(title)}</h3>
-        <div class="overview-hero-grid">
-          <article class="overview-focus-card focus-${settlement.tone}">
-            <span class="overview-focus-label">${settlement.label}</span>
-            <strong class="overview-focus-value">${formatCurrency(settlement.amount)}</strong>
-            <span class="overview-focus-note">Liczone z faktur, kosztów opłaconych przeze mnie, ręcznych wynagrodzeń i wpłat klienta.</span>
-          </article>
-          <article class="overview-focus-card focus-${adIsNegative ? 'rose' : 'emerald'}">
-            <span class="overview-focus-label">${adIsNegative ? 'Przekroczony budżet reklamy' : 'Dostępne na reklamę'}</span>
-            <strong class="overview-focus-value">${formatCurrency(Math.abs(adBalance))}</strong>
-            <span class="overview-focus-note">${adIsNegative ? 'Wydatki są wyższe niż aktualna pula reklamowa.' : 'Tyle możesz jeszcze wydać w ramach bieżącej puli.'}</span>
-          </article>
-        </div>
-      </div>
-      <div class="overview-hero-side">
-        <div class="overview-chip">
-          <span>Budżet reklamowy</span>
-          <strong>${formatCurrency(budget)}</strong>
-        </div>
-        <div class="overview-chip">
-          <span>Wydatki budżetowe</span>
-          <strong>${formatCurrency(expenses)}</strong>
-        </div>
-        <div class="overview-chip">
-          <span>Wpłaty klienta</span>
-          <strong>${formatCurrency(payments)}</strong>
-        </div>
-      </div>
-    </section>
-  `;
-}
-
-function renderOverviewSummaryLine({ ledger, selectedMonth, budget, expenses, payments }) {
-  return `
-    <div class="overview-summary-line">
-      <div class="overview-summary-chart">
-        ${renderTrendChart(ledger, selectedMonth)}
-      </div>
-      <div class="overview-summary-stats">
-        ${statCard('Budżet reklamowy', formatCurrency(budget), 'cyan', 'Suma budżetów w tym widoku')}
-        ${statCard('Wydatki budżetowe', formatCurrency(expenses), 'amber', 'Koszty odejmowane od budżetu reklamowego')}
-        ${statCard('Wpłaty klienta', formatCurrency(payments), 'emerald', 'Ręczne wpłaty klienta do rozrachunku')}
-      </div>
-    </div>
-  `;
-}
-
-function renderFlowBar(label, amount, percent, tone, note = '') {
-  const safePercent = Number.isFinite(percent) ? percent : 0;
-  const width = Math.max(0, Math.min(100, Math.round(safePercent)));
-  return `
-    <div class="flow-row">
-      <div class="flow-row-head">
-        <span>${label}</span>
-        <strong>${formatCurrency(amount)}</strong>
-      </div>
-      <div class="flow-track">
-        <span class="flow-fill flow-${tone}" style="width:${width}%"></span>
-      </div>
-      ${note ? `<span class="flow-note">${note}</span>` : ''}
-    </div>
-  `;
-}
-
-function renderBudgetFlowSection({ title, eyebrow, carryIn, compensation, adInjection, adOnlyBudget, expenses, adBalance }) {
-  const positiveCarry = Math.max(0, carryIn || 0);
-  const carryDebt = Math.max(0, -(carryIn || 0));
-  const adOnly = roundCurrency(adOnlyBudget || 0);
-  const availablePool = roundCurrency(positiveCarry + (adInjection || 0) + adOnly);
-  const spent = roundCurrency(expenses || 0);
-  const remaining = roundCurrency(Math.max(0, adBalance || 0));
-  const overrun = roundCurrency(Math.max(0, -(adBalance || 0)));
-  const baseForPercent = Math.max(availablePool, spent, 1);
-  const spentPercent = availablePool > 0 ? (Math.min(spent, availablePool) / availablePool) * 100 : 0;
-  const remainingPercent = availablePool > 0 ? (remaining / availablePool) * 100 : 0;
-
-  return `
-    <section class="section-band overview-panel">
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow">${escapeHtml(eyebrow)}</p>
-          <h3>${escapeHtml(title)}</h3>
-        </div>
-      </div>
-      <div class="overview-panel-grid">
-        <div class="flow-chart">
-          ${renderFlowBar('Dostępny budżet reklamowy', availablePool, 100, 'cyan', 'Budżet okresu + budżet poza okresem + dodatnie przeniesienia.')}
-          ${renderFlowBar('Wydatki budżetowe', spent, (spent / baseForPercent) * 100, 'amber', availablePool > 0 ? `Wykorzystano ${Math.round(spentPercent)}% budżetu.` : 'Brak aktywnej puli do porównania.')}
-          ${overrun > 0
-            ? renderFlowBar('Przekroczenie budżetu', overrun, (overrun / baseForPercent) * 100, 'rose', 'Wydatki przekroczyły dostępny budżet reklamowy.')
-            : renderFlowBar('Zostało na reklamę', remaining, remainingPercent, 'emerald', availablePool > 0 ? `Pozostało ${Math.round(remainingPercent)}% budżetu.` : 'Brak środków do wydania.')}
-          ${carryDebt > 0 ? renderFlowBar('Minus z poprzednich okresów', carryDebt, (Math.min(carryDebt, baseForPercent) / baseForPercent) * 100, 'rose', 'Minus obniża realnie dostępny budżet.') : ''}
-        </div>
-        <div class="overview-compact-cards">
-          ${statCard('Budżet okresów', formatCurrency(adInjection || 0), 'cyan', 'Kwota przeznaczona na działania reklamowe')}
-          ${statCard('Budżet poza okresem', formatCurrency(adOnly), 'default', 'Dodatkowa pula bez przypisania do miesiąca')}
-          ${statCard('Wydane', formatCurrency(spent), 'amber', availablePool > 0 ? `${Math.round(spentPercent)}% wykorzystania` : 'Brak budżetu')}
-          ${statCard(overrun > 0 ? 'Przekroczenie' : 'Zostało', formatCurrency(overrun > 0 ? overrun : remaining), overrun > 0 ? 'rose' : 'emerald', overrun > 0 ? 'Wydatki są wyższe niż budżet' : 'Środki na kolejne działania')}
-        </div>
-      </div>
-    </section>
-  `;
-}
-
-function renderSettlementBreakdown({ unpaidOwnInvoices = 0, ownPaid = 0, compensation = 0, chargeableAdBudget = 0, balanceNet = 0, paymentsReceived = 0 }) {
-  const totalBeforePayments = roundCurrency(unpaidOwnInvoices + ownPaid + compensation + chargeableAdBudget + balanceNet);
-  const result = roundCurrency(totalBeforePayments - paymentsReceived);
-  const resultMeta = getSettlementMeta(result);
-  return `
-    <div class="settlement-breakdown">
-      <div class="settlement-breakdown-head">
-        <strong>Skąd bierze się kwota do zapłaty</strong>
-        <span>${resultMeta.shortLabel}: ${formatCurrency(resultMeta.amount)}</span>
-      </div>
-      <div class="overview-detail-row">
-        <span>Faktury własne nieopłacone</span>
-        <strong>${formatCurrency(unpaidOwnInvoices)}</strong>
-      </div>
-      <div class="overview-detail-row">
-        <span>Koszty opłacone przeze mnie</span>
-        <strong>${formatCurrency(ownPaid)}</strong>
-      </div>
-      <div class="overview-detail-row">
-        <span>Wynagrodzenia ręczne</span>
-        <strong>${formatCurrency(compensation)}</strong>
-      </div>
-      ${(chargeableAdBudget || 0) > 0 ? `
-      <div class="overview-detail-row">
-        <span>Budżet poza okresem doliczany klientowi</span>
-        <strong>${formatCurrency(chargeableAdBudget)}</strong>
-      </div>` : ''}
-      <div class="overview-detail-row">
-        <span>Korekty rozrachunku</span>
-        <strong>${formatCurrency(balanceNet)}</strong>
-      </div>
-      <div class="overview-detail-row is-muted">
-        <span>Wpłaty klienta do Ciebie</span>
-        <strong>-${formatCurrency(paymentsReceived)}</strong>
-      </div>
-    </div>
-  `;
-}
-
-function renderSettlementDetails({ eyebrow, title, paymentsReceived, clientPaid, ownPaid, reserved, compensation, adOnlyBudget, chargeableAdBudget, unpaidOwnInvoices, balanceNet }) {
-  return `
-    <section class="section-band overview-panel">
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow">${escapeHtml(eyebrow)}</p>
-          <h3>${escapeHtml(title)}</h3>
-        </div>
-      </div>
-      <div class="overview-detail-list">
-        <div class="overview-detail-row is-strong">
-          <span>Twoje wynagrodzenie</span>
-          <strong>${formatCurrency(compensation || 0)}</strong>
-        </div>
-        ${(adOnlyBudget || 0) > 0 ? `
-        <div class="overview-detail-row is-strong">
-          <span>Budżet poza okresem jako pula reklamowa</span>
-          <strong>${formatCurrency(adOnlyBudget)}</strong>
-        </div>` : ''}
-        ${(chargeableAdBudget || 0) > 0 ? `
-        <div class="overview-detail-row is-strong">
-          <span>Budżet poza okresem doliczany klientowi</span>
-          <strong>${formatCurrency(chargeableAdBudget)}</strong>
-        </div>` : ''}
-        <div class="overview-detail-row">
-          <span>Wpłaty klienta do Ciebie</span>
-          <strong>${formatCurrency(paymentsReceived || 0)}</strong>
-        </div>
-        <div class="overview-detail-row">
-          <span>Koszty budżetowe opłacone przez klienta</span>
-          <strong>${formatCurrency(clientPaid || 0)}</strong>
-        </div>
-        <div class="overview-detail-row is-muted">
-          <span>Koszty opłacone z Twoich środków</span>
-          <strong>${formatCurrency(ownPaid || 0)}</strong>
-        </div>
-        <div class="overview-detail-row is-muted">
-          <span>Rezerwacje bez oznaczonej płatności</span>
-          <strong>${formatCurrency(reserved || 0)}</strong>
-        </div>
-      </div>
-      ${renderSettlementBreakdown({
-        unpaidOwnInvoices,
-        ownPaid,
-        compensation,
-        chargeableAdBudget,
-        balanceNet,
-        paymentsReceived,
-      })}
-    </section>
-  `;
-}
-
 function historyAreaLabel(area) {
   const labels = {
     budget: 'Budżet',
@@ -870,24 +553,20 @@ function renderHistoryPanel(firm) {
   `;
 }
 
-function renderAdBudgetEntriesPanel(firm) {
-  const entries = [...(firm.adBudgetEntries || [])]
+function renderAdBudgetEntriesPanel(firm, year) {
+  const entries = (firm.adBudgetEntries || []).filter(({ date }) => date?.startsWith(year + '-'))
     .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+  if (!entries.length) return '';
   const total = roundCurrency(entries.reduce((acc, entry) => acc + Number(entry.amount || 0), 0));
 
   return `
     <section class="section-band overview-panel">
       <div class="panel-head space-between">
         <div>
-          <p class="eyebrow">Bez okresu</p>
-          <h3>Budżet poza okresem</h3>
+          <h3>Archiwalny budżet poza harmonogramem</h3>
           <p class="table-note">Suma: <strong>${formatCurrency(total)}</strong></p>
         </div>
-        <button class="ghost-button" type="button" data-action="add-ad-budget">${icon('plus')}Dodaj budżet</button>
       </div>
-      ${entries.length === 0 ? `
-        <div class="empty-block"><p>Brak dodatkowego budżetu bez wynagrodzenia.</p></div>
-      ` : `
         <div class="table-wrap responsive-table-wrap">
           <table class="data-table responsive-table">
             <thead>
@@ -896,7 +575,6 @@ function renderAdBudgetEntriesPanel(firm) {
                 <th>Opis</th>
                 <th>Kwota</th>
                 <th>Rozrachunek</th>
-                <th></th>
               </tr>
             </thead>
             <tbody>
@@ -906,66 +584,100 @@ function renderAdBudgetEntriesPanel(firm) {
                   <td data-label="Opis">${escapeHtml(entry.description || '-')}</td>
                   <td data-label="Kwota" class="tone-mint">${formatCurrency(entry.amount)}</td>
                   <td data-label="Rozrachunek">${entry.billClient ? 'Doliczany klientowi' : 'Tylko pula reklamowa'}</td>
-                  <td data-label="Akcje" class="table-actions">
-                    <button class="mini-button" type="button" data-action="edit-ad-budget" data-id="${entry.id}">${icon('edit')}</button>
-                    <button class="mini-button tone-danger" type="button" data-action="delete-ad-budget" data-id="${entry.id}">${icon('trash')}</button>
-                  </td>
                 </tr>
               `).join('')}
             </tbody>
           </table>
         </div>
-      `}
     </section>
   `;
 }
 
-function compensationEntryPeriod(entry) {
-  return entry.period || monthFromDate(entry.date);
+function renderCompensationPaymentRow(payment, today) {
+  const { dueDate, amountCents, paid, overdue } = payment;
+  const formattedDate = formatDate(dueDate);
+  let status = 'Nadchodząca';
+  if (paid) status = 'Opłacona';
+  else if (amountCents === 0) status = 'Bez płatności';
+  else if (overdue) status = 'Po terminie';
+  else if (dueDate === today) status = 'Termin dzisiaj';
+
+  return `
+    <tr>
+      <td data-label="Termin"><time datetime="${dueDate}">${formattedDate}</time></td>
+      <td data-label="Kwota"><strong>${formatCurrency(amountCents / 100)}</strong></td>
+      <td data-label="Status"><span class="status-pill ${paid ? 'is-positive' : overdue ? 'is-overdue' : 'is-muted'}">${status}</span></td>
+      <td data-label="Płatność">
+        <label class="compensation-paid-control">
+          <input type="checkbox" data-compensation-paid="${dueDate}" aria-label="Płatność z ${formattedDate} opłacona" ${paid ? 'checked' : ''} />
+          <span>Opłacona</span>
+        </label>
+      </td>
+      <td data-label="Akcje" class="table-actions">
+        <button class="mini-button" type="button" data-action="edit-compensation-payment" data-date="${dueDate}" aria-label="Edytuj kwotę płatności z ${formattedDate}">${icon('edit')}</button>
+      </td>
+    </tr>
+  `;
 }
 
-function compensationEntriesForSelection(firm, selectedMonth) {
-  const entries = [...(firm.compensationEntries || [])];
-  if (!selectedMonth || selectedMonth === '__all__') {
-    return entries;
-  }
-  if (selectedMonth === '__year__') {
-    const year = String(new Date().getFullYear());
-    return entries.filter((entry) => compensationEntryPeriod(entry).startsWith(year));
-  }
+function isCompensationPeriodSelected(period, selectedMonth, today) {
+  if (!selectedMonth || selectedMonth === '__all__') return true;
+  if (selectedMonth === '__year__') return period.slice(0, 4) === today.slice(0, 4);
   if (selectedMonth === '__quarter__') {
-    const now = new Date();
-    const year = String(now.getFullYear());
-    const q = Math.floor(now.getMonth() / 3);
-    const qMonths = [
-      `${year}-${String(q * 3 + 1).padStart(2, '0')}`,
-      `${year}-${String(q * 3 + 2).padStart(2, '0')}`,
-      `${year}-${String(q * 3 + 3).padStart(2, '0')}`,
-    ];
-    return entries.filter((entry) => qMonths.includes(compensationEntryPeriod(entry)));
+    return period.slice(0, 4) === today.slice(0, 4)
+      && Math.ceil(Number(period.slice(5, 7)) / 3) === Math.ceil(Number(today.slice(5, 7)) / 3);
   }
-  return entries.filter((entry) => compensationEntryPeriod(entry) === selectedMonth);
+  return period === selectedMonth;
+}
+
+function renderLegacyCompensationEntries(firm, matchesPeriod) {
+  const entries = firm.compensationEntries
+    .filter((entry) => matchesPeriod(entry.period || monthFromDate(entry.date)))
+    .sort((a, b) => b.date.localeCompare(a.date));
+  if (!entries.length) return '';
+  const imported = new Set(Object.values(firm.compensationPayments).map((payment) => payment.legacyEntryId));
+  return `
+    <details class="section-band overview-panel compensation-history">
+      <summary>Dotychczasowe wpisy ręczne (${entries.length})</summary>
+      <div class="table-wrap responsive-table-wrap">
+        <table class="data-table responsive-table">
+          <thead>
+            <tr><th>Data</th><th>Okres</th><th>Opis</th><th>Kwota</th><th>Powiązanie</th></tr>
+          </thead>
+          <tbody>
+            ${entries.map((entry) => `
+              <tr>
+                <td data-label="Data">${formatDate(entry.date)}</td>
+                <td data-label="Okres">${entry.period ? monthLabel(entry.period) : 'Według daty'}</td>
+                <td data-label="Opis"><strong>${escapeHtml(entry.title)}</strong></td>
+                <td data-label="Kwota">${formatCurrency(entry.amount)}</td>
+                <td data-label="Powiązanie" class="table-actions">
+                  ${imported.has(entry.id) ? '<span class="status-pill is-positive">W harmonogramie</span>' : `
+                    <button class="mini-button" type="button" data-action="edit-compensation" data-id="${escapeHtml(entry.id)}" aria-label="Edytuj wpis ręczny">${icon('edit')}</button>
+                    <button class="mini-button tone-danger" type="button" data-action="delete-compensation" data-id="${escapeHtml(entry.id)}" aria-label="Usuń wpis ręczny">${icon('trash')}</button>
+                  `}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    </details>
+  `;
 }
 
 function renderCompensationPage(firm, ledger, selectedMonth) {
-  const entries = compensationEntriesForSelection(firm, selectedMonth)
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  const total = roundCurrency(entries.reduce((acc, entry) => acc + Number(entry.amount || 0), 0));
-  const periodLabel = selectedMonth === '__all__' || !selectedMonth
-    ? 'Razem'
-    : selectedMonth === '__year__'
-      ? 'Ten rok'
-      : selectedMonth === '__quarter__'
-        ? 'Ten kwartał'
-        : monthLabel(selectedMonth);
-  const reminderStatus = getCompensationReminderStatus(firm);
-  const reminderSettings = reminderStatus.settings;
-  const oldestMissing = reminderStatus.overdueItems[0] || null;
-  const reminderDescription = !reminderSettings.enabled
-    ? 'Wyłączone dla tej firmy. Nie będą wysyłane wiadomości ani wyświetlane alerty.'
-    : reminderStatus.hasAlert
-      ? `${reminderStatus.overdueItems.length} ${reminderStatus.overdueItems.length === 1 ? 'nieuzupełniony termin' : 'nieuzupełnione terminy'}. Najstarszy: ${formatDate(oldestMissing.dueDate)}.`
-      : `${compensationFrequencyLabel(reminderSettings.frequency)} od ${formatDate(reminderSettings.startDate)}. Wszystkie dotychczasowe terminy są uzupełnione.`;
+  const today = warsawDateKey();
+  const terms = firm.compensationSchedule.at(-1);
+  const payments = getCompensationPayments(firm, today, compensationUpcomingCount + 1);
+  const overdue = payments.filter((payment) => payment.overdue);
+  const overdueTotalCents = overdue.reduce((sum, payment) => sum + payment.amountCents, 0);
+  const upcoming = payments.filter((payment) => payment.dueDate >= today);
+  const pastWithoutArrears = payments.filter((payment) => payment.dueDate < today && !payment.overdue).reverse();
+  const matchesPeriod = (period) => isCompensationPeriodSelected(period, selectedMonth, today);
+  const visiblePayments = [...overdue, ...upcoming.slice(0, compensationUpcomingCount), ...pastWithoutArrears]
+    .filter(({ period }) => matchesPeriod(period));
+  const nextUnpaid = upcoming.find((payment) => !payment.paid && payment.amountCents > 0);
 
   return `
     <div class="firm-detail-page">
@@ -974,197 +686,37 @@ function renderCompensationPage(firm, ledger, selectedMonth) {
         <section class="section-band overview-panel">
           <div class="panel-head space-between">
             <div>
-              <p class="eyebrow">Wynagrodzenia</p>
-              <h3>Ręczne koszty wynagrodzenia</h3>
-              <p class="table-note">Zakres: <strong>${escapeHtml(periodLabel)}</strong>. Te pozycje zwiększają kwotę, którą klient ma zapłacić.</p>
+              <h3>Harmonogram wynagrodzeń</h3>
+              ${terms ? `<p class="table-note">${compensationFrequencyLabel(terms.frequency)} · ${formatCurrency(terms.amountCents / 100)} za okres od ${formatDate(terms.startDate)}</p>` : ''}
             </div>
-            <div class="panel-actions">
-              <button class="ghost-button" type="button" data-action="edit-compensation-reminder">${icon('bell')}Ustaw przypomnienia</button>
-              <button class="primary-button" type="button" data-action="add-compensation">${icon('plus')}Dodaj wynagrodzenie</button>
+            <button class="primary-button" type="button" data-action="edit-compensation-schedule">${icon(terms ? 'edit' : 'plus')}${terms ? 'Zmień harmonogram' : 'Ustaw harmonogram'}</button>
+          </div>
+          ${terms ? `
+            <div class="compensation-summary">
+              ${statCard('Zaległe wynagrodzenia', formatCurrency(overdueTotalCents / 100), overdue.length ? 'rose' : 'default', `Liczba zaległych okresów: ${overdue.length}`)}
+              ${statCard('Najbliższa płatność', nextUnpaid ? formatCurrency(nextUnpaid.amountCents / 100) : '—', 'default', nextUnpaid ? formatDate(nextUnpaid.dueDate) : 'Sprawdź kolejne terminy w harmonogramie')}
             </div>
-          </div>
-          <div class="compensation-summary">
-            <article class="compensation-total-card">
-              <span>Suma wynagrodzeń</span>
-              <strong>${formatCurrency(total)}</strong>
-            </article>
-          </div>
-          <div class="compensation-reminder-strip ${reminderStatus.hasAlert ? 'has-alert' : ''}">
-            <div class="compensation-reminder-copy">
-              <strong>${icon('bell')}Przypominaj o wynagrodzeniu</strong>
-              <span>${escapeHtml(reminderDescription)}</span>
-            </div>
-            <button class="ghost-button" type="button" data-action="edit-compensation-reminder">Ustawienia</button>
-          </div>
+          ` : '<div class="empty-block"><p>Ustaw częstotliwość, kwotę i pierwszy termin, aby wygenerować listę płatności.</p></div>'}
         </section>
-        <section class="section-band overview-panel">
-          ${entries.length === 0 ? `
-            <div class="empty-block"><p>Brak wynagrodzeń w tym zakresie.</p></div>
-          ` : `
+        ${visiblePayments.length ? `
+          <section class="section-band overview-panel">
+            <div class="panel-head space-between">
+              <h3>Płatności</h3>
+              ${upcoming.length > compensationUpcomingCount && matchesPeriod(upcoming.at(-1).period)
+                ? '<button class="ghost-button" type="button" data-action="show-more-compensation">Pokaż kolejne terminy</button>' : ''}
+            </div>
             <div class="table-wrap responsive-table-wrap">
               <table class="data-table responsive-table compensation-table">
                 <thead>
-                  <tr>
-                    <th>Data</th>
-                    <th>Okres</th>
-                    <th>Opis</th>
-                    <th>Kwota</th>
-                    <th></th>
-                  </tr>
+                  <tr><th>Termin płatności</th><th>Kwota</th><th>Status</th><th>Płatność</th><th aria-label="Akcje"></th></tr>
                 </thead>
-                <tbody>
-                  ${entries.map((entry) => `
-                    <tr>
-                      <td data-label="Data">${formatDate(entry.date)}</td>
-                      <td data-label="Okres">${entry.period ? monthLabel(entry.period) : 'Według daty'}</td>
-                      <td data-label="Opis"><strong>${escapeHtml(entry.title || 'Wynagrodzenie')}</strong></td>
-                      <td data-label="Kwota" class="tone-rose">${formatCurrency(entry.amount)}</td>
-                      <td data-label="Akcje" class="table-actions">
-                        <button class="mini-button" type="button" data-action="edit-compensation" data-id="${entry.id}">${icon('edit')}</button>
-                        <button class="mini-button tone-danger" type="button" data-action="delete-compensation" data-id="${entry.id}">${icon('trash')}</button>
-                      </td>
-                    </tr>
-                  `).join('')}
-                </tbody>
+                <tbody>${visiblePayments.map((payment) => renderCompensationPaymentRow(payment, today)).join('')}</tbody>
               </table>
             </div>
-          `}
-        </section>
+          </section>
+        ` : terms ? '<section class="section-band overview-panel"><div class="empty-block"><p>Brak płatności w wybranym okresie.</p></div></section>' : ''}
+        ${renderLegacyCompensationEntries(firm, matchesPeriod)}
         ${renderHistoryPanel(firm)}
-      </section>
-      ${renderFabMenu('add-compensation')}
-    </div>
-  `;
-}
-
-function renderTrendChart(ledger, selectedMonth) {
-  const rows = [...ledger.rows].reverse().slice(-8);
-  if (!rows.length) return '';
-  const maxValue = Math.max(
-    ...rows.flatMap((row) => [row.budget || 0, row.expensesTotal || 0, row.paymentsReceived || 0]),
-    1
-  );
-
-  return `
-    <section class="section-band overview-panel">
-      <div class="panel-head">
-        <div>
-          <p class="eyebrow">Trend miesięcy</p>
-          <h3>Budżet, wydatki i wpłaty</h3>
-        </div>
-      </div>
-      <div class="mini-chart-legend">
-        <span><i class="legend-dot legend-cyan"></i>Budżet</span>
-        <span><i class="legend-dot legend-amber"></i>Wydatki</span>
-        <span><i class="legend-dot legend-emerald"></i>Wpłaty</span>
-      </div>
-      <div class="mini-chart">
-        ${rows.map((row) => {
-          const budgetH = Math.max(10, Math.round(((row.budget || 0) / maxValue) * 100));
-          const expensesH = Math.max(10, Math.round(((row.expensesTotal || 0) / maxValue) * 100));
-          const paymentsH = Math.max(10, Math.round(((row.paymentsReceived || 0) / maxValue) * 100));
-          const isActive = row.month === selectedMonth;
-          return `
-            <div class="mini-chart-col ${isActive ? 'is-active' : ''}">
-              <div class="mini-chart-bars">
-                <span class="mini-bar bar-cyan" style="height:${budgetH}%"></span>
-                <span class="mini-bar bar-amber" style="height:${expensesH}%"></span>
-                <span class="mini-bar bar-emerald" style="height:${paymentsH}%"></span>
-              </div>
-              <span class="mini-chart-label">${escapeHtml(row.label.replace(/\s+\d{4}$/, ''))}</span>
-            </div>
-          `;
-        }).join('')}
-      </div>
-    </section>
-  `;
-}
-
-function renderMonthOverview(firm, ledger, selectedMonth, monthRow) {
-  const adOnlyBudget = selectedMonth === ledger.rows[0]?.month
-    ? (ledger.totals.totalAdOnlyBudget || 0)
-    : 0;
-  const settlement = getSettlementMeta(roundCurrency((monthRow.settlementNetChange || 0) + adOnlyBudget));
-  const adBalance = roundCurrency((monthRow.adEndingBalance || 0) + adOnlyBudget);
-  const monthEntries = getMonthFinancialEntries(firm, selectedMonth);
-  const expensePreview = [...monthEntries.expenses]
-    .sort((a, b) => (b.date || '').localeCompare(a.date || ''))
-    .slice(0, 5);
-
-  return `
-    <div class="overview-stack">
-      ${renderOverviewSummaryLine({
-        ledger,
-        selectedMonth,
-        budget: roundCurrency((monthRow.budget || 0) + adOnlyBudget),
-        expenses: monthRow.expensesTotal || 0,
-        payments: monthRow.paymentsReceived || 0,
-      })}
-
-      <div class="overview-analysis-grid">
-          ${renderBudgetFlowSection({
-            title: 'Jak rozszedł się budżet tego miesiąca',
-            eyebrow: 'Budżet i wykorzystanie',
-            carryIn: monthRow.adCarryIn || 0,
-            compensation: monthRow.compensation || 0,
-            adInjection: monthRow.adInjection || 0,
-            adOnlyBudget,
-            expenses: monthRow.expensesTotal || 0,
-            adBalance,
-          })}
-          ${renderSettlementDetails({
-            eyebrow: 'Rozliczenie klienta',
-            title: 'Co wpływa na rozrachunek w tym miesiącu',
-            paymentsReceived: monthRow.paymentsReceived || 0,
-            clientPaid: monthRow.clientCardExpenses || 0,
-            ownPaid: monthRow.ownPaidExpenses || 0,
-            reserved: monthRow.reservedBudgetExpenses || 0,
-            compensation: monthRow.compensation || 0,
-            adOnlyBudget,
-            chargeableAdBudget: 0,
-            unpaidOwnInvoices: monthRow.unpaidOwnInvoices || 0,
-            balanceNet: monthRow.balanceNet || 0,
-          })}
-      </div>
-
-      <section class="section-band overview-panel">
-        <div class="panel-head space-between">
-          <div>
-            <p class="eyebrow">Ostatnie wydatki</p>
-            <h3>Najświeższe pozycje z tego miesiąca</h3>
-          </div>
-        </div>
-        ${expensePreview.length === 0 ? `
-          <div class="empty-block"><p>Brak wydatków w tym miesiącu.</p></div>
-        ` : `
-          <div class="table-wrap responsive-table-wrap">
-            <table class="data-table responsive-table">
-              <thead>
-                <tr>
-                  <th>Data</th>
-                  <th>Kategoria</th>
-                  <th>Opis</th>
-                  <th>Płatnik</th>
-                  <th>Kwota</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${expensePreview.map((expense) => `
-                  <tr>
-                    <td data-label="Data">${formatDate(expense.date)}</td>
-                    <td data-label="Kategoria">${categoryLabel(expense.category)}</td>
-                    <td data-label="Opis">
-                      <strong>${escapeHtml(expense.vendor || 'Wydatek')}</strong>
-                      <span class="table-subline">${escapeHtml(expense.description || '-')}</span>
-                    </td>
-                    <td data-label="Płatnik">${payerLabel(expense.payer)}</td>
-                    <td data-label="Kwota">${formatCurrency(expense.amount)}</td>
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        `}
       </section>
     </div>
   `;
@@ -1198,269 +750,114 @@ function renderFirmContextHeader(firm, ledger, selectedMonth) {
       <div class="firm-context-actions">
         <button class="ghost-button compact-button" type="button" data-action="edit-firm">${icon('edit')}Edytuj</button>
         <button class="ghost-button compact-button" type="button" data-action="issue-invoice">${icon('file')}Faktura</button>
-        <button class="primary-button compact-button" type="button" data-action="add-month">${icon('plus')}Miesiąc</button>
       </div>
     </section>
   `;
 }
 
-function renderMonthExpenses(month, expenses) {
-  return `
-    <div class="panel-head space-between">
-      <div>
-        <p class="eyebrow">Wydatki</p>
-        <h3>${monthLabel(month)}</h3>
-      </div>
-    </div>
+const budgetDateFormatter = new Intl.DateTimeFormat('pl-PL', {
+  day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC',
+});
 
-    ${expenses.length === 0 ? `
-      <div class="empty-block">
-        <p>Brak wydatkow w tym miesiacu.</p>
-      </div>
-    ` : `
-      <div class="table-wrap">
-        <table class="data-table">
-          <thead>
-            <tr>
-              <th>Data</th>
-              <th>Kategoria</th>
-              <th>Opis</th>
-              <th>Platnik</th>
-              <th>Kwota</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${expenses.map((expense) => `
-              <tr>
-                <td>${formatDate(expense.date)}</td>
-                <td>${categoryLabel(expense.category)}</td>
-                <td>
-                  <strong>${escapeHtml(expense.vendor || 'Wydatek')}</strong>
-                  <span class="table-subline">${escapeHtml(expense.description || '-')}</span>
-                </td>
-                <td>${payerLabel(expense.payer)}</td>
-                <td>${formatCurrency(expense.amount)}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-      </div>
-    `}
-  `;
+function budgetPeriodLabel({ startDate, endDate }) {
+  const start = budgetDateFormatter.format(new Date(startDate));
+  return startDate === endDate ? start : `${start} – ${budgetDateFormatter.format(new Date(endDate))}`;
 }
 
-function renderTilesGrid(budget, compensation, carryIn, wydano) {
-  const doWydania = roundCurrency(budget);
-  const zostalo = roundCurrency(doWydania + carryIn - wydano);
-  return `
-    <div class="section-stack" style="display:grid; gap:20px;">
-      <div class="stats-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
-        ${statCard('Budzet klienta', formatCurrency(budget), 'cyan', 'Suma budzetow dla tego widoku')}
-        ${statCard(zostalo < 0 ? 'Przekroczony budzet reklamy' : 'Dostepne na reklame', formatCurrency(Math.abs(zostalo)), zostalo < 0 ? 'rose' : 'emerald', 'Bilans puli reklamowej dla wybranego zakresu')}
-      </div>
-      <div class="section-band" style="padding:20px;">
-        <div class="panel-head">
-          <div>
-            <p class="eyebrow">Podsumowanie</p>
-            <h3>Budzet i wykorzystanie</h3>
-          </div>
-        </div>
-        <div class="stats-grid" style="grid-template-columns: repeat(2, minmax(0, 1fr));">
-          ${statCard('Dawna sugestia wynagrodzenia', formatCurrency(compensation), 'default', 'Informacyjnie, bez automatycznego naliczania')}
-          ${statCard('Pula reklamowa', formatCurrency(doWydania), 'amber', 'Budżet reklamowy w tym widoku')}
-          ${statCard('Przeniesione', formatCurrency(carryIn), carryIn < 0 ? 'rose' : 'default', 'Stan z okresu przed wybranym zakresem')}
-          ${statCard('Wydane lacznie', formatCurrency(wydano), 'rose', 'Suma wydatkow w tym widoku')}
-        </div>
-      </div>
-    </div>
-  `;
-}
-
-function renderScopeOverview(scope, title, eyebrow, ledger) {
-  const settlement = getSettlementMeta(scope.settlementBalance);
-  const adBalance = roundCurrency(scope.adBalance || 0);
-
-  return `
-    <div class="overview-stack">
-      ${renderOverviewSummaryLine({
-        ledger,
-        selectedMonth: null,
-        budget: scope.totalBudget,
-        expenses: scope.totalExpenses,
-        payments: scope.totalPaymentsReceived,
-      })}
-
-      <div class="overview-analysis-grid">
-          ${renderBudgetFlowSection({
-            title: 'Budżet reklamowy w tym zakresie',
-            eyebrow: 'Budżet i wykorzystanie',
-            carryIn: scope.adCarryIn || 0,
-            compensation: scope.totalCompensation || 0,
-            adInjection: scope.totalAdInjection || 0,
-            adOnlyBudget: scope.adOnlyBudget || 0,
-            expenses: scope.totalExpenses || 0,
-            adBalance,
-          })}
-          ${renderSettlementDetails({
-            eyebrow: 'Rozliczenie klienta',
-            title: 'Co składa się na rozrachunek w tym zakresie',
-            paymentsReceived: scope.totalPaymentsReceived || 0,
-            clientPaid: scope.totalClientCardExpenses || 0,
-            ownPaid: scope.totalOwnPaidExpenses || 0,
-            reserved: 0,
-            compensation: scope.totalCompensation || 0,
-            adOnlyBudget: scope.adOnlyBudget || 0,
-            chargeableAdBudget: scope.chargeableAdBudget || 0,
-            unpaidOwnInvoices: scope.totalUnpaidOwnInvoices || 0,
-            balanceNet: scope.totalBalanceNet || 0,
-          })}
-      </div>
-    </div>
-  `;
-}
-
-function renderOverview(firm, ledger, selectedMonth, monthRow) {
-  if (ledger.rows.length === 0) {
-      return `
-        <section class="section-band">
-          <div class="panel-head space-between">
-            <div>
-              <p class="eyebrow">Przeglad</p>
-            <h3>Miesiace i budzety</h3>
-          </div>
-        </div>
-        <div class="empty-block">
-          <p>Ta firma nie ma jeszcze żadnego okresu. Dodaj pierwszy budżet reklamowy.</p>
-        </div>
-      </section>
-    `;
-  }
-
-  if (selectedMonth === '__all__') {
-    return renderScopeOverview(
-      summarizeLedgerScope(ledger, selectedMonth),
-      'Razem - wszystkie miesiace',
-      firmDisplayName(firm),
-      ledger
-    );
-  }
-
-  if (selectedMonth === '__year__') {
-    const currentYear = String(new Date().getFullYear());
-    const scope = summarizeLedgerScope(ledger, selectedMonth);
-    if (scope.rowCount === 0) {
-      return `
-        <section class="section-band">
-          <div class="panel-head space-between">
-            <div>
-              <p class="eyebrow">${escapeHtml(firmDisplayName(firm))}</p>
-              <h3>Rok ${currentYear}</h3>
-            </div>
-          </div>
-          <div class="empty-block">
-            <p>Brak danych dla roku ${currentYear}.</p>
-          </div>
-        </section>
-      `;
-    }
-    return renderScopeOverview(scope, `Rok ${currentYear}`, firmDisplayName(firm), ledger);
-  }
-
-  if (selectedMonth === '__quarter__') {
-    const now = new Date();
-    const year = String(now.getFullYear());
-    const q = Math.floor(now.getMonth() / 3);
-    const qMonths = [
-      `${year}-${String(q * 3 + 1).padStart(2, '0')}`,
-      `${year}-${String(q * 3 + 2).padStart(2, '0')}`,
-      `${year}-${String(q * 3 + 3).padStart(2, '0')}`
-    ];
-    const quarterLabel = `Q${q + 1} ${year}`;
-    const scope = summarizeLedgerScope(ledger, selectedMonth);
-    if (scope.rowCount === 0) {
-      return `
-        <section class="section-band">
-          <div class="panel-head space-between">
-            <div>
-              <p class="eyebrow">${escapeHtml(firmDisplayName(firm))}</p>
-              <h3>Kwartal ${quarterLabel}</h3>
-            </div>
-          </div>
-          <div class="empty-block">
-            <p>Brak danych dla kwartalu ${quarterLabel}.</p>
-          </div>
-        </section>
-      `;
-    }
-    return renderScopeOverview(scope, `Kwartal ${quarterLabel}`, firmDisplayName(firm), ledger);
-  }
-
-  if (!monthRow) {
-    const totalBudget = roundCurrency(ledger.rows.reduce((acc, row) => acc + row.budget, 0));
-    return `
-      <section class="section-band">
-        <div class="panel-head space-between">
-          <div>
-            <p class="eyebrow">Przeglad</p>
-            <h3>${escapeHtml(firmDisplayName(firm))}</h3>
-          </div>
-        </div>
-        <div class="stats-grid" style="grid-template-columns: repeat(3, minmax(0, 1fr));">
-          ${statCard('Liczba miesiecy', String(ledger.rows.length), 'default', 'Aktywne okresy rozliczeniowe')}
-          ${statCard('Laczny budzet', formatCurrency(totalBudget), 'cyan', 'Suma budzetow ze wszystkich miesiecy')}
-          ${(() => {
-            const settlement = getSettlementMeta(ledger.totals.totalSettlementNet);
-            return statCard(settlement.label, formatCurrency(settlement.amount), settlement.tone, 'Aktualny stan rozliczenia z klientem');
-          })()}
-        </div>
-        <p style="margin-top: 16px; color: var(--text-soft); font-size: 0.9rem;">
-          Wybierz miesiac z listy ponizej, aby zobaczyc szczegoly.
-        </p>
-      </section>
-    `;
-  }
-
-  return renderMonthOverview(firm, ledger, selectedMonth, monthRow);
-}
-
-// --- Firm Detail (Overview page) ---
-function renderFirmDetail() {
-  const firm = getSelectedFirm(state);
-  if (!firm) return renderFirmList(state);
-
-  const { ledger, selectedMonth, monthRow } = ensureSelectedMonth(firm, state);
-
-  if (state.ui.activeTab === 'posts') {
-    return renderPostsPage(firm);
-  }
-  if (state.ui.activeTab === 'compensation') {
-    return renderCompensationPage(firm, ledger, selectedMonth);
-  }
+function renderBudgetPage(firm) {
+  const today = warsawDateKey();
+  const currentYear = Number(today.slice(0, 4));
+  const year = budgetYear ?? currentYear;
+  const years = [...new Set([
+    currentYear, currentYear + 1, year,
+    ...Object.keys(firm.budgetSchedules).map(Number),
+    ...firm.months.map(({ month }) => Number(month?.slice(0, 4))),
+    ...firm.adBudgetEntries.map(({ date }) => Number(date?.slice(0, 4))),
+  ])].filter((value) => value >= 1000 && value <= 9998).sort((a, b) => b - a);
+  const { schedule, periods, activePeriod, annualAmountCents } = getBudgetPlan(firm, year, today);
+  const expenses = getBudgetExpenses(firm, year);
+  const annualSpent = getBudgetSpent(expenses);
 
   return `
     <div class="firm-detail-page">
       <section class="main-area">
-        ${renderFirmContextHeader(firm, ledger, selectedMonth)}
-        ${renderOverview(firm, ledger, selectedMonth, monthRow)}
-        ${renderAdBudgetEntriesPanel(firm)}
         <section class="section-band overview-panel">
           <div class="panel-head space-between">
-            <div>
-              <p class="eyebrow">Historia miesięcy</p>
-              <h3>Wszystkie okresy rozliczeniowe</h3>
+            <div class="firm-context-main">
+              <button class="ghost-button compact-button" type="button" data-action="back-to-list">${icon('arrowLeft')}Klienci</button>
+              <div>
+                <h2>Budżet</h2>
+                <p class="table-note">${escapeHtml(firmDisplayName(firm))}</p>
+              </div>
             </div>
-            <div class="panel-actions">
-              <button class="ghost-button" type="button" data-action="add-ad-budget">${icon('plus')}Budżet poza okresem</button>
-              <button class="primary-button" type="button" data-action="add-month">${icon('plus')}Dodaj miesiąc</button>
+            <div class="budget-actions">
+              <label class="month-picker">
+                <select data-action="select-budget-year" aria-label="Rok budżetu">
+                  ${years.map((value) => `<option value="${value}" ${value === year ? 'selected' : ''}>${value}</option>`).join('')}
+                </select>
+              </label>
+              <button class="primary-button" type="button" data-action="edit-budget-schedule">
+                ${icon(schedule ? 'edit' : 'plus')}${schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram'}
+              </button>
             </div>
           </div>
-          ${renderMonthList(ledger, selectedMonth)}
+          <div class="compensation-summary">
+            ${statCard('Budżet roczny', formatCurrency(annualAmountCents / 100))}
+            ${statCard('Wykorzystano w roku', formatCurrency(annualSpent / 100))}
+            ${statCard('Pozostało w roku', formatCurrency((annualAmountCents - annualSpent) / 100))}
+          </div>
+          ${periods.length ? `
+            <div class="panel-head budget-schedule-heading">
+              <div>
+                <h3>Harmonogram</h3>
+                ${schedule ? `<p class="table-note">${BUDGET_FREQUENCY_OPTIONS.find(({ value }) => value === schedule.frequency).label} · ${formatCurrency(schedule.amountCents / 100)} za okres</p>`
+                  : '<p class="table-note">Dotychczasowe budżety miesięczne</p>'}
+              </div>
+            </div>
+            <div class="table-wrap responsive-table-wrap">
+              <table class="data-table responsive-table budget-table">
+                <thead><tr><th>Okres</th><th>Budżet</th><th>Wykorzystano</th><th>Pozostało</th>${schedule ? '<th aria-label="Akcje"></th>' : ''}</tr></thead>
+                <tbody>
+                  ${periods.map((period) => {
+                    const spent = getBudgetSpent(expenses, period);
+                    const remaining = period.amountCents - spent;
+                    const isUsed = spent > 0 && remaining <= 0;
+                    const label = budgetPeriodLabel(period);
+                    return `<tr class="${isUsed ? 'budget-period-used' : ''}" ${period === activePeriod ? 'aria-current="date"' : ''}>
+                      <td data-label="Okres">
+                        <strong>${label}</strong>
+                        ${period === activePeriod ? '<span class="table-subline">Bieżący okres</span>' : ''}
+                        ${isUsed ? '<span class="table-subline">Budżet wykorzystany</span>' : ''}
+                      </td>
+                      <td data-label="Budżet">${formatCurrency(period.amountCents / 100)}</td>
+                      <td data-label="Wykorzystano">${formatCurrency(spent / 100)}</td>
+                      <td data-label="Pozostało">${formatCurrency(remaining / 100)}</td>
+                      ${schedule ? `<td data-label="Akcje" class="table-actions">
+                        <button class="mini-button" type="button" data-action="edit-budget-period" data-start="${period.startDate}" aria-label="Zmień kwotę za okres ${label}">${icon('edit')}</button>
+                      </td>` : ''}
+                    </tr>`;
+                  }).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : '<div class="empty-block"><p>Ustaw częstotliwość i kwotę, aby wygenerować harmonogram na wybrany rok.</p></div>'}
         </section>
+        ${renderAdBudgetEntriesPanel(firm, year)}
         ${renderHistoryPanel(firm)}
       </section>
-      ${renderFabMenu('add-month')}
     </div>
   `;
+}
+
+function renderFirmDetail() {
+  const firm = getSelectedFirm(state);
+  if (!firm) return renderFirmList(state);
+  if (state.ui.activeTab === 'posts') return renderPostsPage(firm);
+  if (state.ui.activeTab === 'compensation') {
+    const { ledger, selectedMonth } = ensureSelectedMonth(firm, state);
+    return renderCompensationPage(firm, ledger, selectedMonth);
+  }
+  return renderBudgetPage(firm);
 }
 
 function renderPostTabButton(tab, isOverdue) {
@@ -2620,6 +2017,9 @@ function openFirmModal(firm = null) {
       phone: String(data.get('phone') || '').trim(),
       domainExpiryDate: String(data.get('domainExpiryDate') || '').trim(),
       compensationReminder: normalizeCompensationReminder(firm?.compensationReminder),
+      compensationSchedule: firm?.compensationSchedule || [],
+      compensationPayments: firm?.compensationPayments || {},
+      budgetSchedules: firm?.budgetSchedules || {},
       notes: String(data.get('notes') || '').trim(),
       months: firm?.months || [],
       adBudgetEntries: firm?.adBudgetEntries || [],
@@ -2648,6 +2048,7 @@ function openFirmModal(firm = null) {
       : [...state.firms, nextFirm];
 
     state.ui.selectedFirmId = firmId;
+    if (!firm) state.ui.activeTab = 'budget';
     persist();
     closeModal();
     render();
@@ -2668,311 +2069,73 @@ function openFirmModal(firm = null) {
   }
 }
 
-function budgetPeriodOptions(firm, existingMonth = null) {
-  const used = new Set((firm.months || []).map((item) => item.month).filter(Boolean));
-  const now = new Date();
-  const start = new Date(now.getFullYear(), 0, 1);
-  const end = new Date(now.getFullYear() + 1, 11, 1);
-  const options = [];
-  for (const date = new Date(start); date <= end; date.setMonth(date.getMonth() + 1)) {
-    const key = date.toISOString().slice(0, 7);
-    if (key === existingMonth || !used.has(key)) {
-      options.push({ value: key, label: monthLabel(key) });
-    }
-  }
-  const currentKey = currentMonthKey();
-  const defaultMonth = options.find((item) => item.value >= currentKey)?.value || options[0]?.value || currentKey;
-  return { options, defaultMonth };
-}
-
-function adBudgetBillClientField(checked = false, hidden = false) {
-  return `
-    <div class="field field-span-2 ad-budget-billing-field" id="adBudgetBillingField" ${hidden ? 'hidden' : ''}>
-      <span>Rozrachunek klienta</span>
-      <label class="checkbox-opt budget-billing-option">
-        <input type="checkbox" name="billClient" value="1" ${checked ? 'checked' : ''} />
-        <span class="budget-billing-copy">
-          <strong>Dolicz tę kwotę do tego, co klient ma zapłacić</strong>
-          <small>Tylko dla budżetu poza okresem, który ma być osobnym obciążeniem klienta.</small>
-        </span>
+function openBudgetModal(firm, periodStart = '') {
+  const year = budgetYear ?? Number(warsawDateKey().slice(0, 4));
+  const schedule = firm.budgetSchedules[year];
+  const period = periodStart ? getBudgetPeriods(year, schedule).find(({ startDate }) => startDate === periodStart) : null;
+  if (periodStart && !period) return;
+  const amountCents = period?.amountCents ?? schedule?.amountCents;
+  const title = period ? 'Zmień kwotę okresu' : schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram';
+  openModal(title, `
+    <form id="budgetForm" class="form-grid form-grid--single">
+      <p class="form-hint">${period ? budgetPeriodLabel(period) : `Rok ${year}`}</p>
+      ${period ? '' : labeledInput({
+        name: 'frequency', label: 'Częstotliwość', type: 'select',
+        value: schedule?.frequency || 'monthly', options: BUDGET_FREQUENCY_OPTIONS,
+      })}
+      <label class="field">
+        <span>Kwota za okres (PLN)</span>
+        <input type="number" name="amount" min="0" max="${MAX_BUDGET_AMOUNT_CENTS / 100}" step="0.01"
+          value="${amountCents === undefined ? '' : amountCents / 100}" required />
       </label>
-    </div>
-  `;
-}
-
-function openMonthModal(existing = null) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const isOutsideDefault = existing === '__out_of_period__';
-  const monthExisting = existing && existing !== '__out_of_period__' ? existing : null;
-  const { options, defaultMonth } = budgetPeriodOptions(firm, monthExisting?.month || null);
-  const periodOptions = [
-    ...options,
-    { value: '__out_of_period__', label: 'Poza okresem' },
-  ];
-  const periodValue = isOutsideDefault
-    ? '__out_of_period__'
-    : monthExisting?.month || defaultMonth;
-
-  openModal(
-    monthExisting ? 'Edytuj okres' : 'Dodaj budżet',
-    `
-      <form id="monthForm" class="form-grid">
-        ${monthExisting ? monthYearFields('month', monthExisting.month) : labeledInput({ name: 'period', label: 'Okres', type: 'select', value: periodValue, options: periodOptions })}
-        ${labeledInput({ name: 'budget', label: 'Budżet reklamowy', type: 'number', value: monthExisting?.budget ?? '', min: '0', required: true })}
-        ${monthExisting ? '' : adBudgetBillClientField(false, periodValue !== '__out_of_period__')}
-        ${monthExisting ? `
-        <div class="modal-actions is-split">
-          <button class="ghost-button tone-danger" type="button" id="deleteMonthButton" data-action="delete-month-from-modal" data-month="${monthExisting.month}">Usuń okres</button>
-          <div class="modal-actions-group">
-            <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-            <button class="primary-button" type="submit">Zapisz okres</button>
-          </div>
-        </div>` : modalActions('Dodaj budżet')}
-      </form>
-    `
-  );
-
-  // Usun miesiac (inline listener)
-  if (monthExisting) {
-    const delBtn = document.getElementById('deleteMonthButton');
-    delBtn?.addEventListener('click', () => {
-      const month = monthExisting.month;
-      if (!confirm(`Usunąć okres ${monthLabel(month)}?`)) return;
-      firm.months = (firm.months || []).filter(m => m.month !== month);
-      firm.expenses = (firm.expenses || []).filter(e => (e.month || monthFromDate(e.date)) !== month);
-      firm.balanceEntries = (firm.balanceEntries || []).filter(e => monthFromDate(e.date) !== month);
-      firm.walletEntries = (firm.walletEntries || []).filter(e => getWalletEntryMonth(e) !== month);
-      firm.invoices = (firm.invoices || []).filter(inv => getInvoiceMonthKey(inv) !== month);
-      firm.updatedAt = new Date().toISOString();
-      appendFirmHistory(firm, {
-        area: 'budget',
-        action: 'delete',
-        title: 'Usunięto okres rozliczeniowy',
-        amount: monthExisting.budget || 0,
-        meta: { period: monthLabel(month) },
-      });
-      state.ui.selectedMonth = '__all__';
-      state.ui.activeMonthTab = 'overview';
-      persist();
-      closeModal();
-      render();
-    });
-  }
-
-  const form = document.getElementById('monthForm');
-  const periodSelect = form.elements.period;
-  const billingField = document.getElementById('adBudgetBillingField');
-  const syncBillingField = () => {
-    if (!periodSelect || !billingField) return;
-    const isOutsidePeriod = periodSelect.value === '__out_of_period__';
-    billingField.hidden = !isOutsidePeriod;
-    if (!isOutsidePeriod) {
-      const checkbox = billingField.querySelector('input[name="billClient"]');
-      if (checkbox) checkbox.checked = false;
-    }
-  };
-  periodSelect?.addEventListener('change', syncBillingField);
-  syncBillingField();
-  form.addEventListener('submit', async (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const selectedPeriod = monthExisting ? readMonthYear(data, 'month') : String(data.get('period') || defaultMonth);
-    const budget = roundCurrency(data.get('budget'));
-
-    if (!monthExisting && selectedPeriod === '__out_of_period__') {
-      const entry = {
-        id: uid(),
-        date: new Date().toISOString().slice(0, 10),
-        amount: budget,
-        description: 'Budżet poza okresem',
-        billClient: data.get('billClient') === '1',
-        createdAt: new Date().toISOString(),
-      };
-      firm.adBudgetEntries = [...(firm.adBudgetEntries || []), entry];
-      firm.updatedAt = new Date().toISOString();
-      appendFirmHistory(firm, {
-        area: 'budget',
-        action: 'create',
-        title: 'Dodano budżet poza okresem',
-        amount: budget,
-        meta: { period: 'Poza okresem' },
-      });
-      state.ui.selectedMonth = '__all__';
-      persist();
-      closeModal();
-      render();
-      return;
-    }
-
-    const month = selectedPeriod;
-
-    // Blokada duplikatow
-    if (!monthExisting && firm.months.some(m => m.month === month)) {
-      alert('Ten okres już istnieje. Wybierz inny.');
-      return;
-    }
-
-    const monthEntry = {
-      id: monthExisting?.id || uid(),
-      month,
-      budget,
-      compensationPercent: monthExisting?.compensationPercent ?? 0,
-      updatedAt: new Date().toISOString(),
-    };
-
-    firm.months = [
-      ...firm.months.filter((item) => item.month !== month && item.id !== monthEntry.id),
-      monthEntry,
-    ].sort((a, b) => a.month.localeCompare(b.month));
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: monthExisting ? 'edit' : 'create',
-      title: monthExisting ? 'Zmieniono budżet okresu' : 'Dodano okres rozliczeniowy',
-      amount: budget,
-      meta: { period: monthLabel(month) },
-    });
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeMonthTab = 'overview';
-    persist();
-    closeModal();
-    render();
-  });
-}
-
-/** 2-krokowy modal edycji miesiaca (wywolywany z dropdowna "Edytuj miesiac...")
- *  Krok 1: wybor miesiaca z listy.
- *  Krok 2: formularz edycji wybranego miesiaca.
- */
-function openEditMonthPicker() {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-
-  const rows = calculateFirmLedger(firm).rows;
-
-  if (rows.length === 0) {
-    openModal('Edytuj miesiac', '<p class="empty-msg">Brak miesiecy do edycji.</p>');
-    return;
-  }
-
-  const monthRows = rows.map((r) => `
-    <div class="month-edit-row" data-action="select-edit-month" data-month="${r.month}">
-      <span class="month-edit-label">${r.label}</span>
-      <button class="mini-button" type="button">Edytuj</button>
-    </div>
-  `).join('');
-
-  openModal('Edytuj miesiac', `
-    <div class="edit-month-step1">
-      <p class="eyebrow">Krok 1 z 2</p>
-      <h3>Wybierz miesiac do edycji</h3>
-      <div class="month-edit-list">${monthRows}</div>
-    </div>
+      ${modalActions('Zapisz')}
+    </form>
   `);
 
-  // Delegacja klikniecia na wierszach listy miesiecy
-  const body = document.querySelector('.modal-body');
-  if (!body) return;
-  body.addEventListener('click', function stepHandler(e) {
-    const row = e.target.closest('[data-action="select-edit-month"]');
-    if (!row) return;
-    body.removeEventListener('click', stepHandler);
-    showMonthEditStep2(row.dataset.month);
-  });
-}
-
-/** Krok 2 - formularz edycji wybranego miesiaca */
-function showMonthEditStep2(month) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const existing = findMonthConfig(month);
-  if (!existing) return;
-
-  const formContent = `
-    <div class="edit-month-step2">
-      <p class="eyebrow">Krok 2 z 2</p>
-      <h3>Edytuj: ${monthLabel(month)}</h3>
-      <form id="monthForm" class="form-grid">
-        ${monthYearFields('month', existing.month)}
-        ${labeledInput({ name: 'budget', label: 'Budżet reklamowy', type: 'number', value: existing.budget ?? '', min: '0', required: true })}
-        <div class="modal-actions is-split">
-          <button class="ghost-button tone-danger" type="button" id="deleteMonthButton">Usun miesiac</button>
-          <div class="modal-actions-group">
-            <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-            <button class="primary-button" type="submit">Zapisz miesiac</button>
-          </div>
-        </div>
-      </form>
-    </div>
-  `;
-
-  const modalBody = document.querySelector('.modal-body');
-  if (!modalBody) return;
-  modalBody.innerHTML = formContent;
-
-  const form = document.getElementById('monthForm');
-
-  // Usun miesiac
-  const delBtn2 = document.getElementById('deleteMonthButton');
-  delBtn2?.addEventListener('click', () => {
-    if (!confirm(`Usunac miesiac ${monthLabel(month)}?`)) return;
-    firm.months = (firm.months || []).filter(m => m.month !== month);
-    firm.expenses = (firm.expenses || []).filter(e => (e.month || monthFromDate(e.date)) !== month);
-    firm.balanceEntries = (firm.balanceEntries || []).filter(e => monthFromDate(e.date) !== month);
-    firm.walletEntries = (firm.walletEntries || []).filter(e => getWalletEntryMonth(e) !== month);
-    firm.invoices = (firm.invoices || []).filter(inv => getInvoiceMonthKey(inv) !== month);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: 'delete',
-      title: 'Usunięto okres rozliczeniowy',
-      amount: existing.budget || 0,
-      meta: { period: monthLabel(month) },
-    });
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeMonthTab = 'overview';
-    persist();
-    closeModal();
-    render();
-  });
-
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
+  const form = document.getElementById('budgetForm');
+  const amountInput = form.elements.namedItem('amount');
+  amountInput.addEventListener('input', () => amountInput.setCustomValidity(''));
+  form.elements.namedItem(period ? 'amount' : 'frequency').focus();
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
     const data = new FormData(form);
-    const monthVal = readMonthYear(data, 'month');
-
-    // Blokada duplikatow (przy zmianie miesiaca na inny)
-    if (monthVal !== month && firm.months.some(m => m.month === monthVal && m.id !== existing.id)) {
-      alert('Ten miesiac juz istnieje.');
+    const amount = compensationAmountCents(data.get('amount'));
+    if (amount === null || amount > MAX_BUDGET_AMOUNT_CENTS) {
+      amountInput.setCustomValidity('Wpisz kwotę z dokładnością do grosza.');
+      amountInput.reportValidity();
       return;
     }
 
-    const monthEntry = {
-      id: existing.id,
-      month: monthVal,
-      budget: roundCurrency(data.get('budget')),
-      compensationPercent: existing.compensationPercent ?? 0,
-      updatedAt: new Date().toISOString(),
-    };
+    if (period) {
+      if (amount === schedule.amountCents) delete schedule.overrides[period.startDate];
+      else schedule.overrides[period.startDate] = amount;
+    } else {
+      const frequency = String(data.get('frequency'));
+      if (!BUDGET_FREQUENCY_OPTIONS.some(({ value }) => value === frequency)) return;
+      const draft = { frequency, amountCents: amount, overrides: { ...schedule?.overrides } };
+      if (schedule && frequency !== schedule.frequency && Object.keys(draft.overrides).length) {
+        const newEnds = new Map(getBudgetPeriods(year, draft).map(({ startDate, endDate }) => [startDate, endDate]));
+        const obsolete = getBudgetPeriods(year, schedule).filter(({ startDate, endDate }) =>
+          Object.hasOwn(draft.overrides, startDate) && newEnds.get(startDate) !== endDate);
+        if (obsolete.length && !window.confirm('Zmiana częstotliwości usunie ręczne kwoty okresów, których daty się zmienią. Zapisać harmonogram?')) return;
+        for (const { startDate } of obsolete) delete draft.overrides[startDate];
+      }
+      firm.budgetSchedules[year] = draft;
+    }
 
-    firm.months = [
-      ...firm.months.filter((item) => item.month !== monthVal && item.id !== monthEntry.id),
-      monthEntry,
-    ].sort((a, b) => a.month.localeCompare(b.month));
     firm.updatedAt = new Date().toISOString();
     appendFirmHistory(firm, {
       area: 'budget',
-      action: 'edit',
-      title: 'Zmieniono budżet okresu',
-      amount: monthEntry.budget,
-      meta: { period: monthLabel(monthVal) },
+      action: period ? 'edit-period' : 'schedule',
+      title: period ? 'Zmieniono kwotę okresu' : schedule ? 'Zmieniono harmonogram budżetu' : 'Ustawiono harmonogram budżetu',
+      amount: amount / 100,
+      meta: { period: period ? budgetPeriodLabel(period) : String(year) },
     });
-    state.ui.selectedMonth = monthVal;
-    state.ui.activeMonthTab = 'overview';
     persist();
     closeModal();
     render();
+    const button = period ? `[data-action="edit-budget-period"][data-start="${period.startDate}"]` : '[data-action="edit-budget-schedule"]';
+    root.querySelector(button)?.focus();
   });
 }
 
@@ -3035,66 +2198,9 @@ function openBalanceEntryModal(existing = null, defaultDirection = 'plus') {
   });
 }
 
-function openAdBudgetEntryModal(existing = null) {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-
-  openModal(
-    existing ? 'Edytuj budżet poza okresem' : 'Dodaj budżet poza okresem',
-    `
-      <form id="adBudgetForm" class="form-grid">
-        ${labeledInput({ name: 'date', label: 'Data', type: 'date', value: existing?.date || new Date().toISOString().slice(0, 10), required: true })}
-        ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existing?.amount ?? '', min: '0', required: true })}
-        <div class="field field-span-2">
-          <span>Opis</span>
-          <input type="text" name="description" value="${escapeHtml(existing?.description || '')}" placeholder="Np. dodatkowy budżet reklamowy bez wynagrodzenia" required />
-        </div>
-        ${adBudgetBillClientField(existing?.billClient === true)}
-        ${modalActions(existing ? 'Zapisz budżet' : 'Dodaj budżet')}
-      </form>
-    `
-  );
-
-  const form = document.getElementById('adBudgetForm');
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const amount = roundCurrency(data.get('amount'));
-    if (amount <= 0) {
-      window.alert('Podaj kwotę większą od 0.');
-      return;
-    }
-
-    const entry = {
-      id: existing?.id || uid(),
-      date: String(data.get('date')),
-      amount,
-      description: String(data.get('description') || '').trim(),
-      billClient: data.get('billClient') === '1',
-      createdAt: existing?.createdAt || new Date().toISOString(),
-    };
-
-    firm.adBudgetEntries = [
-      ...(firm.adBudgetEntries || []).filter((item) => item.id !== entry.id),
-      entry,
-    ].sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: existing ? 'edit' : 'create',
-      title: existing ? 'Zmieniono budżet poza okresem' : 'Dodano budżet poza okresem',
-      amount,
-      meta: { period: 'Poza okresem' },
-    });
-    persist();
-    closeModal();
-    render();
-  });
-}
-
 function openCompensationEntryModal(existing = null) {
   const firm = getSelectedFirm(state);
-  if (!firm) return;
+  if (!firm || !existing) return;
   const monthOptions = [
     { value: '', label: 'Według daty' },
     ...(firm.months || [])
@@ -3104,17 +2210,17 @@ function openCompensationEntryModal(existing = null) {
   ];
 
   openModal(
-    existing ? 'Edytuj wynagrodzenie' : 'Dodaj wynagrodzenie',
+    'Edytuj wpis ręczny',
     `
       <form id="compensationForm" class="form-grid">
-        ${labeledInput({ name: 'date', label: 'Data', type: 'date', value: existing?.date || new Date().toISOString().slice(0, 10), required: true })}
-        ${labeledInput({ name: 'period', label: 'Okres', type: 'select', value: existing?.period || '', options: monthOptions })}
-        ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existing?.amount ?? '', min: '0', required: true })}
+        ${labeledInput({ name: 'date', label: 'Data', type: 'date', value: existing.date, required: true })}
+        ${labeledInput({ name: 'period', label: 'Okres', type: 'select', value: existing.period || '', options: monthOptions })}
+        ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existing.amount, min: '0', required: true })}
         <div class="field field-span-2">
           <span>Opis</span>
-          <input type="text" name="title" value="${escapeHtml(existing?.title || '')}" placeholder="Np. wynagrodzenie za obsługę kampanii" required />
+          <input type="text" name="title" value="${escapeHtml(existing.title)}" placeholder="Np. wynagrodzenie za obsługę kampanii" required />
         </div>
-        ${modalActions(existing ? 'Zapisz wynagrodzenie' : 'Dodaj wynagrodzenie')}
+        ${modalActions('Zapisz wpis')}
       </form>
     `
   );
@@ -3130,12 +2236,12 @@ function openCompensationEntryModal(existing = null) {
     }
 
     const entry = {
-      id: existing?.id || uid(),
+      id: existing.id,
       date: String(data.get('date')),
       period: String(data.get('period') || '') || null,
       title: String(data.get('title') || '').trim(),
       amount,
-      createdAt: existing?.createdAt || new Date().toISOString(),
+      createdAt: existing.createdAt,
     };
 
     firm.compensationEntries = [
@@ -3145,8 +2251,8 @@ function openCompensationEntryModal(existing = null) {
     firm.updatedAt = new Date().toISOString();
     appendFirmHistory(firm, {
       area: 'compensation',
-      action: existing ? 'edit' : 'create',
-      title: existing ? 'Zmieniono wynagrodzenie' : 'Dodano wynagrodzenie',
+      action: 'edit',
+      title: 'Zmieniono ręczny wpis wynagrodzenia',
       amount,
       meta: { period: entry.period ? monthLabel(entry.period) : 'Według daty' },
     });
@@ -3156,69 +2262,130 @@ function openCompensationEntryModal(existing = null) {
   });
 }
 
-function openCompensationReminderModal() {
-  const firm = getSelectedFirm(state);
-  if (!firm) return;
-  const settings = normalizeCompensationReminder(firm.compensationReminder);
+function openCompensationScheduleModal(firm) {
+  const today = warsawDateKey();
+  const currentTerms = firm.compensationSchedule.at(-1);
+  const legacySettings = normalizeCompensationReminder(firm.compensationReminder);
+  const earliest = currentTerms ? earliestCompensationChangeDate(firm, today) : '';
+  const startDate = currentTerms
+    ? getCompensationPayments(firm, earliest, 1).find((payment) => payment.dueDate >= earliest)?.dueDate || earliest
+    : (legacySettings.enabled && legacySettings.startDate) || today;
 
   openModal(
-    'Przypomnienie o wynagrodzeniu',
+    currentTerms ? 'Zmień harmonogram wynagrodzeń' : 'Ustaw harmonogram wynagrodzeń',
     `
-      <form id="compensationReminderForm" class="form-grid">
-        <label class="checkbox-opt field-span-2">
-          <input type="checkbox" name="enabled" value="1" ${settings.enabled ? 'checked' : ''} />
-          <span>Przypominaj o wynagrodzeniu dla tej firmy</span>
-        </label>
+      <form id="compensationScheduleForm" class="form-grid">
         ${labeledInput({
-          name: 'frequency',
-          label: 'Częstotliwość wynagrodzenia',
-          type: 'select',
-          value: settings.frequency,
+          name: 'frequency', label: 'Częstotliwość', type: 'select', required: true,
+          value: currentTerms?.frequency || legacySettings.frequency,
           options: COMPENSATION_FREQUENCY_OPTIONS,
-          required: true,
         })}
         ${labeledInput({
-          name: 'startDate',
-          label: 'Pierwszy termin płatności',
-          type: 'date',
-          value: settings.startDate || new Date().toISOString().slice(0, 10),
-          required: true,
+          name: 'amount', label: 'Kwota za okres (PLN)', type: 'number', min: '0.01', step: '0.01', required: true,
+          value: currentTerms ? currentTerms.amountCents / 100 : '',
         })}
-        <p class="form-help field-span-2">Jeżeli w miesiącu terminu nie dodasz wynagrodzenia, alert i mail pojawią się w dniu terminu, a następnie co 7 dni.</p>
-        ${modalActions('Zapisz ustawienia')}
+        <label class="field field-span-2">
+          <span>${currentTerms ? 'Pierwszy termin na nowych warunkach' : 'Pierwszy termin płatności'}</span>
+          <input type="date" name="startDate" value="${startDate}" ${earliest ? `min="${earliest}"` : ''} max="9999-12-31" required />
+        </label>
+        <p class="form-help field-span-2">${currentTerms
+          ? 'Nowe warunki zastąpią terminy od wybranej daty. Najwcześniejszą datę wyznaczają rozpoczęte i ręcznie zmienione płatności.'
+          : 'Terminy są naliczane od wybranej daty. Zaległe płatności trafią do poniedziałkowego podsumowania.'}</p>
+        ${!currentTerms && firm.compensationEntries.length ? '<p class="form-help field-span-2" id="compensationImportPreview" aria-live="polite"></p>' : ''}
+        ${modalActions('Zapisz harmonogram')}
       </form>
     `
   );
 
-  const form = document.getElementById('compensationReminderForm');
+  const form = document.getElementById('compensationScheduleForm');
+  const preview = document.getElementById('compensationImportPreview');
+  function readTerms() {
+    const data = new FormData(form);
+    return {
+      startDate: String(data.get('startDate')),
+      frequency: String(data.get('frequency')),
+      amountCents: compensationAmountCents(data.get('amount')),
+    };
+  }
+  if (preview) {
+    const updatePreview = () => {
+      const terms = readTerms();
+      const candidate = { ...firm, compensationSchedule: [{ ...terms, amountCents: terms.amountCents || 0 }] };
+      const matched = Object.keys(matchLegacyCompensationEntries(candidate, today)).length;
+      preview.textContent = `Wpisy do oznaczenia jako opłacone: ${matched}. Pozostałe wpisy ręczne: ${firm.compensationEntries.length - matched}.`;
+    };
+    form.addEventListener('change', updatePreview);
+    updatePreview();
+  }
   form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const data = new FormData(form);
-    const enabled = data.get('enabled') === '1';
-    const startDate = String(data.get('startDate') || '').slice(0, 10);
-    if (enabled && !startDate) {
-      window.alert('Wybierz pierwszy termin płatności.');
+    const terms = readTerms();
+    if (!(terms.amountCents > 0)) {
+      window.alert('Podaj kwotę większą od 0, z dokładnością do grosza.');
       return;
     }
-    firm.compensationReminder = normalizeCompensationReminder({
-      enabled,
-      frequency: String(data.get('frequency') || 'monthly'),
-      startDate,
-    });
-    firm.compensationReminderKeys ||= [];
+    firm.compensationSchedule = changeCompensationSchedule(firm, terms);
+    if (!currentTerms) firm.compensationPayments = matchLegacyCompensationEntries(firm, today);
     firm.updatedAt = new Date().toISOString();
     appendFirmHistory(firm, {
       area: 'compensation',
-      action: 'reminder-settings',
-      title: enabled ? 'Włączono przypomnienia o wynagrodzeniu' : 'Wyłączono przypomnienia o wynagrodzeniu',
-      meta: enabled
-        ? { frequency: compensationFrequencyLabel(firm.compensationReminder.frequency), startDate }
-        : {},
+      action: 'schedule',
+      title: currentTerms ? 'Zmieniono harmonogram wynagrodzeń' : 'Ustawiono harmonogram wynagrodzeń',
+      amount: terms.amountCents / 100,
+      meta: { frequency: compensationFrequencyLabel(terms.frequency), startDate: terms.startDate },
     });
     persist();
     closeModal();
     render();
   });
+}
+
+function saveCompensationPayment(firm, payment, changes, title) {
+  firm.compensationPayments[payment.dueDate] = { ...firm.compensationPayments[payment.dueDate], ...changes };
+  firm.updatedAt = new Date().toISOString();
+  const amountCents = firm.compensationPayments[payment.dueDate].amountCents ?? payment.defaultAmountCents;
+  appendFirmHistory(firm, {
+    area: 'compensation',
+    action: 'edit-payment',
+    title,
+    amount: amountCents / 100,
+    meta: { dueDate: payment.dueDate },
+  });
+  persist();
+}
+
+function openCompensationPaymentModal(firm, payment) {
+  openModal(
+    `Edytuj kwotę · ${formatDate(payment.dueDate)}`,
+    `
+      <form id="compensationPaymentForm" class="form-grid">
+        ${labeledInput({
+          name: 'amount', label: 'Kwota (PLN)', type: 'number', min: '0', step: '0.01', required: true,
+          value: payment.amountCents / 100,
+        })}
+        <p class="form-help field-span-2">Stawka z harmonogramu: ${formatCurrency(payment.defaultAmountCents / 100)}. Zmiana dotyczy tej płatności.</p>
+        ${modalActions('Zapisz kwotę')}
+      </form>
+    `
+  );
+  const form = document.getElementById('compensationPaymentForm');
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const amountCents = compensationAmountCents(new FormData(form).get('amount'));
+    if (amountCents === null) return;
+    if (amountCents !== payment.amountCents) {
+      saveCompensationPayment(firm, payment, {
+        amountCents: amountCents === payment.defaultAmountCents ? null : amountCents,
+      }, 'Zmieniono kwotę płatności');
+    }
+    closeModal();
+    render();
+  });
+}
+
+function findCompensationPayment(firm, date) {
+  const payment = getCompensationPayments(firm, date).at(-1);
+  return payment?.dueDate === date ? payment : null;
 }
 
 function openWalletIncomeModal(existing) {
@@ -3296,6 +2463,8 @@ async function handleClick(event) {
   const firm = getSelectedFirm(state);
 
   if (action === 'close-modal') return closeModal();
+  if (action === 'edit-budget-schedule' && firm) return openBudgetModal(firm);
+  if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, target.dataset.start);
   if (action === 'add-firm') return openFirmModal();
   if (action === 'edit-firm') return openFirmModal(firm);
   if (action === 'back-to-list') {
@@ -3304,13 +2473,13 @@ async function handleClick(event) {
     sessionStorage.removeItem('ijanicki_firma_activeTab');
     state.ui.selectedFirmId = null;
     state.ui.selectedMonth = '__all__';
-    state.ui.activeTab = 'overview';
+    state.ui.activeTab = 'budget';
     state.ui.activeGlobalTab = 'firms';
     persist();
     return render();
   }
   if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'overview';
+    state.ui.activeTab = target.dataset.tab || 'budget';
     postYear = null;
     persist();
     render();
@@ -3352,9 +2521,10 @@ async function handleClick(event) {
   if (action === 'select-firm') {
     state.ui.selectedFirmId = target.dataset.id;
     state.ui.selectedMonth = '__all__';
-    state.ui.activeTab = 'overview';
+    state.ui.activeTab = 'budget';
     state.ui.activePostTabId = null;
     postYear = null;
+    budgetYear = null;
     state.ui.activeMonthTab = 'overview';
     state.ui.activeGlobalTab = 'firms';
     persist();
@@ -3405,95 +2575,20 @@ async function handleClick(event) {
     menu.classList.toggle('open');
     return;
   }
-  if (action === 'select-month') {
-    state.ui.selectedMonth = target.dataset.month;
-    state.ui.activeMonthTab = 'overview';
-    persist();
-    return render();
-  }
-  if (action === 'add-month') return openMonthModal();
-  if (action === 'edit-month') {
-    const month = target.dataset.month;
-    const existing = findMonthConfig(month);
-    return openMonthModal(existing || { month });
-  }
-  if (action === 'edit-month-from-picker') {
-    const month = target.dataset.month;
-    if (!month) return;
-    const existing = findMonthConfig(month);
-    if (!existing) return;
-    return openMonthModal(existing);
-  }
-  if (action === 'delete-month') {
-    if (!firm || !window.confirm(`Usunac miesiac ${monthLabel(target.dataset.month)}?`)) return;
-    const month = target.dataset.month;
-    const removedMonth = findMonthConfig(month);
-    // Usuń konfigurację miesiąca
-    firm.months = (firm.months || []).filter(m => m.month !== month);
-    // Usuń wydatki
-    firm.expenses = (firm.expenses || []).filter(e => (e.month || monthFromDate(e.date)) !== month);
-    // Usuń wpisy bilansowe
-    firm.balanceEntries = (firm.balanceEntries || []).filter(e => monthFromDate(e.date) !== month);
-    // Usuń wpisy portfela
-    firm.walletEntries = (firm.walletEntries || []).filter(e => getWalletEntryMonth(e) !== month);
-    // Usuń faktury
-    firm.invoices = (firm.invoices || []).filter(inv => getInvoiceMonthKey(inv) !== month);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: 'delete',
-      title: 'Usunięto okres rozliczeniowy',
-      amount: removedMonth?.budget || 0,
-      meta: { period: monthLabel(month) },
-    });
-    persist();
-    return render();
-  }
-  if (action === 'delete-month-from-modal') {
-    if (!firm || !window.confirm(`Usunac miesiac ${monthLabel(target.dataset.month)}?`)) return;
-    const month = target.dataset.month;
-    const removedMonth = findMonthConfig(month);
-    firm.months = (firm.months || []).filter(m => m.month !== month);
-    firm.expenses = (firm.expenses || []).filter(e => (e.month || monthFromDate(e.date)) !== month);
-    firm.balanceEntries = (firm.balanceEntries || []).filter(e => monthFromDate(e.date) !== month);
-    firm.walletEntries = (firm.walletEntries || []).filter(e => getWalletEntryMonth(e) !== month);
-    firm.invoices = (firm.invoices || []).filter(inv => getInvoiceMonthKey(inv) !== month);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: 'delete',
-      title: 'Usunięto okres rozliczeniowy',
-      amount: removedMonth?.budget || 0,
-      meta: { period: monthLabel(month) },
-    });
-    state.ui.selectedMonth = '__all__';
-    state.ui.activeMonthTab = 'overview';
-    persist();
-    closeModal();
-    return render();
-  }
   if (action === 'add-balance-plus') return openBalanceEntryModal(null, 'plus');
   if (action === 'add-balance-minus') return openBalanceEntryModal(null, 'minus');
   if (action === 'edit-balance') return openBalanceEntryModal(findBalanceEntry(target.dataset.id));
-  if (action === 'add-ad-budget') return openMonthModal('__out_of_period__');
-  if (action === 'edit-ad-budget') return openAdBudgetEntryModal(findAdBudgetEntry(target.dataset.id));
-  if (action === 'delete-ad-budget') {
-    if (!firm || !window.confirm('Usunac ten budzet poza okresem?')) return;
-    const removed = (firm.adBudgetEntries || []).find((item) => item.id === target.dataset.id);
-    firm.adBudgetEntries = (firm.adBudgetEntries || []).filter((item) => item.id !== target.dataset.id);
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
-      area: 'budget',
-      action: 'delete',
-      title: 'Usunięto budżet poza okresem',
-      amount: removed?.amount || 0,
-      meta: { period: 'Poza okresem' },
-    });
-    persist();
-    return render();
+  if (action === 'edit-compensation-schedule' && firm) return openCompensationScheduleModal(firm);
+  if (action === 'edit-compensation-payment' && firm) {
+    const payment = findCompensationPayment(firm, target.dataset.date);
+    if (payment) openCompensationPaymentModal(firm, payment);
+    return;
   }
-  if (action === 'add-compensation') return openCompensationEntryModal();
-  if (action === 'edit-compensation-reminder') return openCompensationReminderModal();
+  if (action === 'show-more-compensation') {
+    compensationUpcomingCount += 3;
+    render();
+    return root.querySelector('[data-action="show-more-compensation"]')?.focus();
+  }
   if (action === 'edit-compensation') return openCompensationEntryModal(findCompensationEntry(target.dataset.id));
   if (action === 'delete-compensation') {
     if (!firm || !window.confirm('Usunąć to wynagrodzenie?')) return;
@@ -3651,17 +2746,17 @@ function render() {
     const firm = getSelectedFirm(state);
     if (firm && state.ui.selectedFirmId) {
       root.innerHTML = renderFirmDetail();
-      updateTopbar(state, state.ui.activeTab || 'overview');
+      updateTopbar(state, state.ui.activeTab || 'budget');
     } else if (state.ui.activeGlobalTab === 'my-invoices') {
       state.ui.selectedFirmId = null;
       root.innerHTML = renderAllOwnInvoices();
-      updateTopbar(state, state.ui.activeTab || 'overview');
+      updateTopbar(state, state.ui.activeTab || 'budget');
       document.querySelector('[data-action="switch-global-tab"][data-tab="firms"]')?.classList.remove('is-active');
       document.querySelector('[data-action="switch-global-tab"][data-tab="my-invoices"]')?.classList.add('is-active');
     } else {
       state.ui.selectedFirmId = null;
       root.innerHTML = renderFirmList(state);
-      updateTopbar(state, state.ui.activeTab || 'overview');
+      updateTopbar(state, state.ui.activeTab || 'budget');
     }
   } catch (e) {
     root.innerHTML = `
@@ -3685,6 +2780,24 @@ document.body.addEventListener('click', function(event) {
 });
 
 document.body.addEventListener('change', (event) => {
+  const yearPicker = event.target.closest('[data-action="select-budget-year"]');
+  if (yearPicker && yearPicker.selectedOptions.length) {
+    budgetYear = Number(yearPicker.value);
+    render();
+    root.querySelector('[data-action="select-budget-year"]')?.focus();
+    return;
+  }
+  const paymentControl = event.target.closest('[data-compensation-paid]');
+  if (paymentControl) {
+    const firm = getSelectedFirm(state);
+    const payment = firm && findCompensationPayment(firm, paymentControl.dataset.compensationPaid);
+    if (!payment || payment.paid === paymentControl.checked) return;
+    const paid = paymentControl.checked;
+    saveCompensationPayment(firm, payment, { paid }, paid ? 'Oznaczono płatność jako opłaconą' : 'Cofnięto oznaczenie płatności');
+    render();
+    root.querySelector(`[data-compensation-paid="${payment.dueDate}"]`)?.focus();
+    return;
+  }
   const dateField = event.target.closest('#irregularPosts input[type="date"]');
   if (dateField) {
     const firm = getSelectedFirm(state);
@@ -3696,6 +2809,8 @@ document.body.addEventListener('change', (event) => {
     if (!state.firms.some((item) => item.id === firmTarget.value)) return;
     state.ui.selectedFirmId = firmTarget.value;
     postYear = null;
+    budgetYear = null;
+    compensationUpcomingCount = 3;
     state.ui.selectedMonth = '__all__';
     state.ui.activeMonthTab = 'overview';
     persist();
@@ -3738,7 +2853,7 @@ if (sessionStorage.getItem('ijanicki_firma_loggedIn') !== 'true') {
     // (syncFromCloud zapisuje do localStorage, ale nie aktualizuje
     // lokalnej zmiennej state, przez co render() widział pusty stan)
     state = initializeState();
-    applyOverviewEntryContext(state);
+    applyPanelEntryContext(state);
     render();
   });
 }

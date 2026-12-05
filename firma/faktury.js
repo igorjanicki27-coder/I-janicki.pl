@@ -3,20 +3,21 @@ import {
   currentMonthKey,
   formatCurrency,
   formatDate,
+  getInvoiceDate,
   getInvoiceMonthKey,
   getScopeMonthKeys,
   monthLabel,
   roundCurrency,
   uid,
   VAT_OPTIONS,
-} from './logic.js?v=22';
+} from './logic.js?v=25';
 import {
   deleteAttachment,
   getAttachment,
   storeAttachment,
   syncFromCloud,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=36';
+} from './storage.js?v=38';
 import {
   icon,
   escapeHtml,
@@ -35,11 +36,11 @@ import {
   updateTopbar,
   renderFabMenu,
   navigateTo,
-  openEditMonthPicker,
   restoreContext,
   initSyncIndicator,
   appendFirmHistory,
-} from './core.js?v=46';
+} from './core.js?v=49';
+import { warsawDateKey } from './compensation-reminders.mjs?v=3';
 import { openInvoicePreview } from './invoice.js?v=26';
 import {
   canReleaseInvoiceNumber,
@@ -67,7 +68,7 @@ document.querySelector('.back-to-company')?.addEventListener('click', () => {
   state.ui.selectedFirmId = null;
   state.ui.activeGlobalTab = 'firms';
   persistState(state);
-  window.location.href = 'przeglad.html';
+  window.location.href = 'budzet.html';
 });
 
 function persist() {
@@ -115,8 +116,8 @@ function ensureExpenseForExternalInvoice(invoice, payer) {
   const existing = firm.expenses.find((entry) => entry.linkedInvoiceId === invoice.id);
   const nextExpense = {
     id: existing?.id || uid(),
-    date: invoice.issueDate,
-    month: invoice.month || invoice.issueDate?.slice(0, 7),
+    date: getInvoiceDate(invoice),
+    month: getInvoiceMonthKey(invoice),
     category: invoice.category || 'inne',
     amount: invoice.amount,
     payer,
@@ -228,7 +229,7 @@ function renderAllOwnInvoicesView() {
                 return `
                 <tr>
                   <td class="col-lp">${i + 1}</td>
-                  <td class="col-date">${formatDate(invoice.issueDate)}</td>
+                  <td class="col-date">${formatDate(getInvoiceDate(invoice))}</td>
                   <td class="col-title">
                     <strong>${escapeHtml(invoice.title || '-')}</strong>
                   </td>
@@ -272,7 +273,7 @@ function renderInvoiceRow(invoice, index, showActions = false) {
   return `
     <tr data-id="${invoice.id}">
       <td class="col-lp" data-label="Lp.">${index + 1}</td>
-      <td class="col-date" data-label="Data">${formatDate(invoice.issueDate)}</td>
+      <td class="col-date" data-label="Data">${formatDate(getInvoiceDate(invoice))}</td>
       <td class="col-title" data-label="Tytuł">
         <strong>${escapeHtml(invoice.title || invoice.vendor || invoice.number || '-')}</strong>
         ${invoice.kind === 'external' && invoice.vendor ? `<span class="table-subline">${escapeHtml(invoice.vendor)}</span>` : ''}
@@ -362,7 +363,7 @@ function getFilteredInvoices(kind) {
   const selectedMonth = state.ui.selectedMonth;
   let allInvoices = [...firm.invoices];
   allInvoices = filterInvoicesByMonth(allInvoices, selectedMonth);
-  allInvoices.sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+  allInvoices.sort((a, b) => getInvoiceDate(b).localeCompare(getInvoiceDate(a)));
 
   if (kind === 'own') {
     return allInvoices.filter((inv) => inv.kind === 'own' && inv.status !== 'cancelled');
@@ -448,7 +449,7 @@ function renderInvoices() {
   const statusFilter = state.ui.invoiceStatusFilter || 'all';
   let allInvoices = [...firm.invoices];
   allInvoices = filterInvoicesByMonth(allInvoices, selectedMonth);
-  allInvoices.sort((a, b) => (b.issueDate || '').localeCompare(a.issueDate || ''));
+  allInvoices.sort((a, b) => getInvoiceDate(b).localeCompare(getInvoiceDate(a)));
 
   const unpaidInvoices = allInvoices.filter((inv) => !inv.paidBy && inv.status !== 'cancelled');
   const paidByMe = allInvoices.filter((inv) => inv.paidBy === 'me' && inv.status !== 'cancelled');
@@ -541,31 +542,6 @@ function nextInvoiceNumber(issueDate, commit = false) {
 }
 
 
-function openInvoiceModal() {
-  if (!firm) return;
-  openModal(
-    'Nowa faktura',
-    `
-      <div class="invoice-type-choice">
-        <p class="invoice-type-prompt">Co chcesz zrobic?</p>
-        <div class="invoice-type-actions">
-          <button type="button" class="invoice-type-btn invoice-type-btn--own" data-action="open-own-invoice">
-            <span class="invoice-type-icon">📄</span>
-            <span class="invoice-type-label">Utworz fakture (własna)</span>
-            <span class="invoice-type-desc">Wystaw fakture dla klienta</span>
-          </button>
-          <button type="button" class="invoice-type-btn invoice-type-btn--external" data-action="open-external-invoice">
-            <span class="invoice-type-icon">📥</span>
-            <span class="invoice-type-label">Dodaj fakture (cudza)</span>
-            <span class="invoice-type-desc">Dodaj dokument kosztowy</span>
-          </button>
-        </div>
-      </div>
-    `,
-    { wide: true }
-  );
-}
-
 function openInvoiceEdit(invoice) {
   if (!firm) return;
   if (invoice.kind === 'own') {
@@ -577,12 +553,7 @@ function openInvoiceEdit(invoice) {
       month: invoice.month,
     }, invoice);
   } else {
-    // Faktura cudza – przechodzi do step 3 z danymi
-    openExternalInvoiceStep3({
-      title: invoice.title,
-      month: invoice.month,
-      issueDate: invoice.issueDate,
-    }, invoice);
+    openExternalInvoiceForm(invoice);
   }
 }
 
@@ -934,228 +905,233 @@ function openOwnInvoiceStep3(step2Data, existingInvoice = null) {
   });
 }
 
-function openExternalInvoiceStep2(prefill = null) {
+function openExternalInvoiceForm(existingInvoice = null) {
   if (!firm) return;
-  const today = prefill?.issueDate || new Date().toISOString().slice(0, 10);
-  const { months, selectedMonth: selMonth } = getInvoiceMonthOptions();
-  const selectedMonth = prefill?.month || selMonth;
-  const configuredMonths = new Set((firm.months || []).map((item) => item.month));
-  const showMissingPeriodWarning = !configuredMonths.has(selectedMonth);
+  const firmId = firm.id;
+  const isEdit = Boolean(existingInvoice);
+  const addedDate = warsawDateKey();
+  const { months } = getInvoiceMonthOptions();
+  const monthOptions = [...new Set([addedDate.slice(0, 7), ...months])].sort().reverse();
 
   openModal(
-    'Dodaj fakture cudza – dane',
+    isEdit ? 'Edytuj fakturę cudzą' : 'Dodaj fakturę cudzą',
     `
-      <form id="extInvoiceStep2" class="form-grid form-grid--single">
-        <div class="form-row form-row--3cols">
-          ${labeledInput({ name: 'title', label: 'Opis (nazwa) faktury', value: prefill?.title || '', required: true })}
-          ${labeledInput({ name: 'issueDate', label: 'Data wystawienia', type: 'date', value: today, required: true })}
-          ${labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select', value: selectedMonth, options: months.map((m) => ({ value: m, label: monthLabel(m) })) })}
-        </div>
-        <div class="form-warning ${showMissingPeriodWarning ? '' : 'is-hidden'}" data-missing-period-warning>
-          Ten okres nie ma jeszcze budżetu w kliencie. Faktura zostanie przypisana do rozliczeń, ale może być trudniej kontrolować budżet.
-        </div>
-        <p class="form-hint">Firma: <strong>${escapeHtml(firm.name)}</strong> (automatycznie)</p>
-        ${modalActions('Dalej →')}
+      <form id="externalInvoiceForm" class="form-grid form-grid--single">
+        <fieldset class="external-invoice-fields">
+          ${isEdit ? '' : `
+            <div class="external-invoice-kind">
+              <button type="button" class="ghost-button" data-action="open-own-invoice">Wystaw fakturę własną</button>
+            </div>
+            <div class="invoice-drop-zone" data-invoice-drop tabindex="0" aria-label="Pole załącznika faktury">
+              <strong>Przeciągnij lub wklej fakturę</strong>
+              <span>${ATTACHMENT_HELP}</span>
+              <div class="invoice-file-actions">
+                <button type="button" class="ghost-button" data-file-picker>Wybierz plik</button>
+                <button type="button" class="ghost-button" data-clear-file hidden>Usuń plik</button>
+              </div>
+              <input type="file" name="file" accept="${ATTACHMENT_ACCEPT}" hidden />
+              <span data-invoice-file role="status" hidden></span>
+            </div>
+          `}
+          ${labeledInput({ name: 'title', label: 'Nazwa faktury', value: existingInvoice?.title || '', required: true })}
+          <div class="form-row">
+            ${labeledInput({ name: 'number', label: 'Nr FV', value: existingInvoice?.number || '', required: true })}
+            ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existingInvoice?.amount ?? '', min: '0.01', step: '0.01', required: true })}
+          </div>
+          ${isEdit ? '' : labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select', value: monthOptions.includes(state.ui.selectedMonth) ? state.ui.selectedMonth : addedDate.slice(0, 7), options: monthOptions.map((month) => ({ value: month, label: monthLabel(month) })) })}
+          <div class="field checkbox-row field-span-2" id="extInvoiceCheckboxes">
+            <label class="checkbox-opt">
+              <input type="checkbox" name="skipBudget" value="1" ${existingInvoice?.subtractFromBudget === false ? 'checked' : ''} />
+              <span>Nie odejmuj od budżetu</span>
+            </label>
+            <label class="checkbox-opt">
+              <input type="checkbox" name="skipAccounting" value="1" ${existingInvoice?.skipAccounting ? 'checked' : ''} />
+              <span>Pomiń w rozliczeniach</span>
+            </label>
+          </div>
+          <p class="form-warning" data-invoice-error role="alert" hidden></p>
+          ${modalActions(isEdit ? 'Zapisz zmiany' : 'Dodaj fakturę')}
+        </fieldset>
       </form>
     `,
     { wide: true }
   );
 
-  const form = document.getElementById('extInvoiceStep2');
-  const monthSelect = form.querySelector('[name="month"]');
-  const warning = form.querySelector('[data-missing-period-warning]');
-  monthSelect?.addEventListener('change', () => {
-    warning?.classList.toggle('is-hidden', configuredMonths.has(monthSelect.value));
-  });
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const data = new FormData(form);
-    const month = String(data.get('month'));
-    if (!configuredMonths.has(month) && !window.confirm('Ten okres nie ma budżetu w kliencie. Dodać fakturę kosztową mimo to?')) {
+  const form = document.getElementById('externalInvoiceForm');
+  const fieldset = form.querySelector('fieldset');
+  const dialogClose = form.closest('.modal-card').querySelector('[data-action="close-modal"]');
+  const submitButton = form.querySelector('[type="submit"]');
+  const dropZone = form.querySelector('[data-invoice-drop]');
+  const fileInput = form.elements.namedItem('file');
+  const titleInput = form.elements.namedItem('title');
+  const fileStatus = form.querySelector('[data-invoice-file]');
+  const clearFileButton = form.querySelector('[data-clear-file]');
+  const errorMessage = form.querySelector('[data-invoice-error]');
+  let file = null;
+
+  function showError(message = '') {
+    errorMessage.textContent = message;
+    errorMessage.hidden = !message;
+  }
+
+  function selectFile(files) {
+    if (!files.length || fieldset.disabled) return;
+    if (files.length !== 1) {
+      showError('Dodaj jeden dokument na fakturę.');
       return;
     }
-    openExternalInvoiceStep3({
-      title: String(data.get('title') || '').trim(),
-      month,
-      issueDate: String(data.get('issueDate')),
-    });
-  });
-}
+    const selectedFile = files[0];
+    const supported = /\.(pdf|zip|jpe?g|png|webp|gif|hei[cf])$/i.test(selectedFile.name)
+      || /^(image\/|application\/(pdf|zip|x-zip-compressed)$)/i.test(selectedFile.type);
+    if (!supported || !selectedFile.size || selectedFile.size > MAX_ATTACHMENT_BYTES) {
+      showError(`Wybierz plik w obsługiwanym formacie. ${ATTACHMENT_HELP}.`);
+      return;
+    }
+    file = selectedFile;
+    titleInput.value = file.name.replace(/\.[^.]+$/, '') || file.name;
+    titleInput.setCustomValidity('');
+    fileStatus.textContent = file.name;
+    fileStatus.hidden = false;
+    clearFileButton.hidden = false;
+    showError();
+  }
 
-function openExternalInvoiceStep3(step2Data, existingInvoice = null) {
-  const isEdit = !!existingInvoice;
-  openModal(
-    isEdit ? 'Edytuj fakturę cudzą' : 'Dodaj fakture cudza – dane',
-    `
-      <form id="extInvoiceStep3" class="form-grid form-grid--single">
-        <div class="form-row">
-          ${labeledInput({ name: 'number', label: 'Nr FV', value: isEdit ? existingInvoice.number : '', required: true })}
-          ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: isEdit ? existingInvoice.amount : '', min: '0', step: '0.01', required: true })}
-        </div>
-        ${isEdit ? '' : `<label class="field">
-          <span>Załącznik (${ATTACHMENT_HELP})</span>
-          <input type="file" name="file" accept="${ATTACHMENT_ACCEPT}" />
-        </label>`}
-        <div class="field checkbox-row field-span-2" id="extInvoiceCheckboxes">
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipBudget" value="1" id="skipBudgetExt" ${isEdit && existingInvoice.subtractFromBudget === false ? 'checked' : ''} />
-            <span>Nie odejmuj od budżetu</span>
-          </label>
-          <label class="checkbox-opt">
-            <input type="checkbox" name="skipAccounting" value="1" id="skipAccountingExt" ${isEdit && existingInvoice.skipAccounting ? 'checked' : ''} />
-            <span>Pomiń w rozliczeniach</span>
-          </label>
-        </div>
-        ${isEdit ? modalActions('Zapisz zmiany') : `
-          <div class="modal-actions is-split">
-            <button class="ghost-button" type="button" data-action="back-external-invoice-step2">Cofnij</button>
-            <div class="modal-actions-group">
-              <button class="ghost-button" type="button" data-action="close-modal">Anuluj</button>
-              <button class="primary-button" type="submit">Dodaj fakture</button>
-            </div>
-          </div>
-        `}
-      </form>
-    `,
-    { wide: true }
-  );
-
-  const form = document.getElementById('extInvoiceStep3');
   bindInvoiceCheckboxes('extInvoiceCheckboxes');
-  form.querySelector('[data-action="back-external-invoice-step2"]')?.addEventListener('click', (event) => {
-    event.preventDefault();
-    event.stopPropagation();
-    openExternalInvoiceStep2(step2Data);
-  });
+  titleInput.addEventListener('input', () => titleInput.setCustomValidity(''));
+
+  if (dropZone) {
+    dropZone.querySelector('[data-file-picker]').addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      selectFile(fileInput.files);
+      fileInput.value = '';
+    });
+    clearFileButton.addEventListener('click', () => {
+      file = null;
+      fileStatus.hidden = true;
+      fileStatus.textContent = '';
+      clearFileButton.hidden = true;
+      showError();
+      dropZone.focus();
+    });
+    dropZone.addEventListener('dragover', (event) => {
+      if (!event.dataTransfer.types.includes('Files')) return;
+      event.preventDefault();
+      dropZone.classList.add('is-dragover');
+    });
+    dropZone.addEventListener('dragleave', (event) => {
+      if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('is-dragover');
+    });
+    dropZone.addEventListener('drop', (event) => {
+      event.preventDefault();
+      dropZone.classList.remove('is-dragover');
+      selectFile(event.dataTransfer.files);
+    });
+    form.addEventListener('paste', (event) => {
+      const clipboard = event.clipboardData;
+      const files = clipboard?.files.length ? clipboard.files : [...(clipboard?.items || [])]
+        .filter((item) => item.kind === 'file')
+        .map((item) => item.getAsFile())
+        .filter(Boolean);
+      if (!files?.length) return;
+      event.preventDefault();
+      selectFile(files);
+    });
+    dropZone.focus();
+  } else {
+    titleInput.focus();
+  }
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (fieldset.disabled) return;
     const data = new FormData(form);
-    const invoiceNumber = String(data.get('number') || '').trim();
+    const title = String(data.get('title') || '').trim();
+    if (!title) {
+      titleInput.setCustomValidity('Podaj nazwę faktury.');
+      titleInput.reportValidity();
+      return;
+    }
+    const number = String(data.get('number') || '').trim();
     const amount = roundCurrency(data.get('amount'));
+    if (!number || !Number.isFinite(amount) || amount <= 0) {
+      showError('Podaj numer faktury i kwotę większą od zera.');
+      return;
+    }
+    const month = existingInvoice ? getInvoiceMonthKey(existingInvoice) : String(data.get('month') || '');
+    if (!isEdit && !monthOptions.includes(month)) return;
 
-    if (!amount || amount <= 0) {
-      window.alert('Podaj kwote > 0.');
+    const skipAccounting = data.has('skipAccounting');
+    const attachmentId = file ? uid() : null;
+    const createdAt = new Date().toISOString();
+    if (file) {
+      fieldset.disabled = true;
+      dialogClose.disabled = true;
+      submitButton.textContent = 'Zapisywanie…';
+      showError();
+      try {
+        await storeAttachment({ id: attachmentId, name: file.name, type: file.type, blob: file });
+      } catch {
+        showError('Nie udało się zapisać załącznika. Spróbuj ponownie.');
+        return;
+      } finally {
+        fieldset.disabled = false;
+        dialogClose.disabled = false;
+        submitButton.textContent = 'Dodaj fakturę';
+      }
+    }
+
+    if (firm?.id !== firmId || !form.isConnected) {
+      if (attachmentId) void deleteAttachment(attachmentId);
       return;
     }
 
-    const fileInput = form.querySelector('[name="file"]');
-    const file = fileInput?.files?.[0] || null;
-    const attachmentIds = [];
-
-    if (file && !isEdit) {
-      if (file.size > MAX_ATTACHMENT_BYTES) {
-        window.alert(`Plik jest większy niż ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB (limit dla załączników).`);
-        return;
-      }
-      const attachmentId = uid();
-      try {
-        await storeAttachment({
-          id: attachmentId,
-          name: file.name,
-          type: file.type,
-          size: file.size,
-          lastModified: file.lastModified,
-          blob: file,
-          createdAt: new Date().toISOString(),
-        });
-      } catch (error) {
-        window.alert('Nie udało się zapisać załącznika. Spróbuj ponownie po odświeżeniu strony.');
-        return;
-      }
-      attachmentIds.push(attachmentId);
+    const storedInvoice = isEdit ? findInvoice(existingInvoice.id) : null;
+    if (isEdit && !storedInvoice) {
+      showError('Nie znaleziono faktury do edycji.');
+      return;
     }
+    const previousFirm = structuredClone(firm);
+    const previousMonth = state.ui.selectedMonth;
+    const invoice = storedInvoice || {
+      id: uid(),
+      kind: 'external',
+      source: 'manual',
+      month,
+      recordedDate: warsawDateKey(new Date(createdAt)),
+      status: 'issued',
+      paidBy: null,
+      vatMode: 'zw',
+      payer: 'my_funds',
+      category: 'inne',
+      items: [],
+      attachmentIds: attachmentId ? [attachmentId] : [],
+      createdAt,
+    };
+    Object.assign(invoice, { title, number, amount, skipAccounting, subtractFromBudget: !skipAccounting && !data.has('skipBudget') });
 
-    if (isEdit) {
-      // Tryb edycji – aktualizuj istniejącą fakturę
-      existingInvoice.number = invoiceNumber;
-      existingInvoice.amount = amount;
-      existingInvoice.month = step2Data.month;
-      existingInvoice.issueDate = step2Data.issueDate;
-      existingInvoice.saleDate = step2Data.issueDate;
-      existingInvoice.title = step2Data.title;
-      existingInvoice.skipAccounting = !!data.get('skipAccounting');
-      existingInvoice.subtractFromBudget = existingInvoice.skipAccounting ? false : !data.get('skipBudget');
-
-      // Dolacz nowy zalacznik jesli dodano
-      if (file) {
-        if (file.size > MAX_ATTACHMENT_BYTES) {
-          window.alert(`Plik jest większy niż ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB (limit dla załączników).`);
-          return;
-        }
-        const attachmentId = uid();
-        try {
-          await storeAttachment({
-            id: attachmentId,
-            name: file.name,
-            type: file.type,
-            size: file.size,
-            lastModified: file.lastModified,
-            blob: file,
-            createdAt: new Date().toISOString(),
-          });
-        } catch (error) {
-          window.alert('Nie udało się zapisać załącznika. Spróbuj ponownie po odświeżeniu strony.');
-          return;
-        }
-        if (!existingInvoice.attachmentIds) existingInvoice.attachmentIds = [];
-        existingInvoice.attachmentIds.push(attachmentId);
-      }
-
-      firm.updatedAt = new Date().toISOString();
-      state.ui.selectedMonth = step2Data.month;
-      await syncInvoiceFinancialState(existingInvoice, existingInvoice.paidBy);
-      appendFirmHistory(firm, {
-        area: 'invoice',
-        action: 'edit',
-        title: 'Zmieniono fakturę kosztową',
-        amount: existingInvoice.amount,
-        meta: { period: monthLabel(existingInvoice.month) },
-      });
+    if (isEdit && invoice.status !== 'cancelled') syncInvoiceFinancialState(invoice, invoice.paidBy);
+    if (!isEdit) firm.invoices.push(invoice);
+    firm.updatedAt = createdAt;
+    state.ui.selectedMonth = month;
+    appendFirmHistory(firm, {
+      area: 'invoice',
+      action: isEdit ? 'edit' : 'create',
+      title: isEdit ? 'Zmieniono fakturę kosztową' : 'Dodano fakturę kosztową',
+      amount,
+      meta: { period: monthLabel(month) },
+    });
+    try {
       persist();
-      closeModal();
-      render();
-    } else {
-      // Nowa faktura
-      const invoice = {
-        id: uid(),
-        kind: 'external',
-        source: 'manual',
-        number: invoiceNumber,
-        month: step2Data.month,
-        issueDate: step2Data.issueDate,
-        saleDate: step2Data.issueDate,
-        dueDate: null,
-        status: 'issued',
-        paidBy: null,
-        vatMode: 'zw',
-        title: step2Data.title,
-        vendor: '',
-        payer: 'my_funds',
-        category: 'other',
-        skipAccounting: !!data.get('skipAccounting'),
-        subtractFromBudget: !!data.get('skipAccounting') ? false : !data.get('skipBudget'),
-        notes: '',
-        amount,
-        items: [],
-        attachmentIds,
-        createdAt: new Date().toISOString(),
-      };
-
-      firm.invoices.push(invoice);
-      firm.updatedAt = new Date().toISOString();
-      state.ui.selectedMonth = step2Data.month;
-      appendFirmHistory(firm, {
-        area: 'invoice',
-        action: 'create',
-        title: 'Dodano fakturę kosztową',
-        amount: invoice.amount,
-        meta: { period: monthLabel(invoice.month) },
-      });
-      persist();
-      closeModal();
-      render();
+    } catch {
+      state.firms = state.firms.map((item) => item.id === firmId ? previousFirm : item);
+      state.ui.selectedMonth = previousMonth;
+      firm = previousFirm;
+      if (attachmentId) void deleteAttachment(attachmentId);
+      showError('Nie udało się zapisać faktury. Spróbuj ponownie.');
+      return;
     }
+    closeModal();
+    render();
   });
 }
 
@@ -1288,7 +1264,7 @@ function openInvoiceDetailModal(invoice) {
           ${invoice.kind === 'external' && invoice.vendor ? '&middot; ' + escapeHtml(invoice.vendor) : ''}
         </div>
         <div class="invoice-detail-meta">
-          ${formatDate(invoice.issueDate)} &middot; ${paidLabel}
+          ${invoice.recordedDate && !invoice.issueDate ? 'Dodano ' : ''}${formatDate(getInvoiceDate(invoice))} &middot; ${paidLabel}
           ${budgetLabel ? '&middot; ' + budgetLabel : ''}
         </div>
       </div>
@@ -1314,9 +1290,9 @@ function handleClick(event) {
 
   if (action === 'close-modal') return closeModal();
   if (action === 'switch-firm-tab') {
-    state.ui.activeTab = target.dataset.tab || 'overview';
+    state.ui.activeTab = target.dataset.tab || 'budget';
     persist();
-    return navigateTo('przeglad.html', state);
+    return navigateTo('budzet.html', state);
   }
   if (action === 'finance-nav') {
     const value = target.dataset.tab || '';
@@ -1325,7 +1301,7 @@ function handleClick(event) {
     if (value === 'compensation') {
       state.ui.activeTab = 'compensation';
       persist();
-      return navigateTo('przeglad.html', state);
+      return navigateTo('budzet.html', state);
     }
     return;
   }
@@ -1339,14 +1315,10 @@ function handleClick(event) {
   if (action === 'nav-faktury') return; // already here
   if (action === 'nav-portfel') return navigateTo('portfel.html', state);
 
-  if (action === 'issue-invoice') return openInvoiceModal();
+  if (action === 'issue-invoice') return openExternalInvoiceForm();
   if (action === 'open-own-invoice') {
     closeModal();
     return setTimeout(() => openOwnInvoiceStep2(), 100);
-  }
-  if (action === 'open-external-invoice') {
-    closeModal();
-    return setTimeout(() => openExternalInvoiceStep2(), 100);
   }
 
   if (action === 'select-month-dropdown') {
@@ -1637,10 +1609,6 @@ function handleClick(event) {
   if (action === 'open-attachment') return void openAttachmentById(target.dataset.attachmentId);
   if (action === 'add-wallet-expense') return navigateTo('portfel.html', state);
   if (action === 'add-wallet-income') return navigateTo('portfel.html', state);
-  if (action === 'add-expense') return navigateTo('przeglad.html', state);
-  if (action === 'add-balance-plus') return navigateTo('przeglad.html', state);
-  if (action === 'add-month') return navigateTo('przeglad.html', state);
-  if (action === 'edit-month-from-picker') return navigateTo('przeglad.html', state);
 }
 
 // --- Render ---
@@ -1657,7 +1625,7 @@ function render() {
           <div class="topbar-grid">
             <div class="topbar-grid-left">
               <div class="tab-row">
-                <a class="tab-button" href="przeglad.html">Klienci</a>
+                <a class="tab-button" href="budzet.html">Klienci</a>
                 <span class="tab-button is-active">Moje faktury</span>
               </div>
             </div>

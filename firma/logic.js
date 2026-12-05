@@ -1,3 +1,5 @@
+import { getCompensationPayments } from './compensation-reminders.mjs?v=3';
+
 export const EXPENSE_CATEGORIES = [
   { value: 'google_ads', label: 'Google Ads' },
   { value: 'backlinki', label: 'Backlinki' },
@@ -93,7 +95,11 @@ export function getInvoiceMonthKey(invoice) {
   if (!invoice) {
     return currentMonthKey();
   }
-  return invoice.month || monthFromDate(invoice.issueDate);
+  return invoice.month || monthFromDate(getInvoiceDate(invoice));
+}
+
+export function getInvoiceDate(invoice) {
+  return invoice.issueDate || invoice.recordedDate || '';
 }
 
 export function getWalletEntryMonth(entry) {
@@ -145,6 +151,10 @@ function sum(values) {
   return roundCurrency(values.reduce((acc, value) => acc + Number(value || 0), 0));
 }
 
+function getBalanceEntries(firm) {
+  return firm.balanceEntries?.length ? firm.balanceEntries : (firm.payments || []);
+}
+
 function getAdBudgetEntries(firm) {
   return (firm.adBudgetEntries || [])
     .map((entry) => ({
@@ -158,8 +168,10 @@ function getAdBudgetEntries(firm) {
     .filter((entry) => entry.amount > 0);
 }
 
-function getCompensationEntries(firm) {
-  return (firm.compensationEntries || [])
+function getCompensationEntries(firm, today) {
+  const linkedEntries = new Set(Object.values(firm.compensationPayments || {}).map((payment) => payment?.legacyEntryId));
+  const legacyEntries = (firm.compensationEntries || [])
+    .filter((entry) => !linkedEntries.has(entry.id))
     .map((entry) => ({
       id: entry.id,
       date: entry.date || currentMonthKey() + '-01',
@@ -169,6 +181,15 @@ function getCompensationEntries(firm) {
       createdAt: entry.createdAt || null,
     }))
     .filter((entry) => entry.amount > 0);
+  const scheduledEntries = getCompensationPayments(firm, today).map((payment) => ({
+    id: `compensation-${payment.dueDate}`,
+    date: payment.dueDate,
+    period: payment.period,
+    title: 'Wynagrodzenie z harmonogramu',
+    amount: payment.amountCents / 100,
+    paid: payment.paid,
+  }));
+  return [...legacyEntries, ...scheduledEntries];
 }
 
 function getMonthConfigMap(firm) {
@@ -187,7 +208,7 @@ function getMonthConfigMap(firm) {
   return map;
 }
 
-export function getOrderedMonths(firm) {
+export function getOrderedMonths(firm, compensationEntries = getCompensationEntries(firm)) {
   const months = new Set();
 
   for (const item of firm.months || []) {
@@ -196,7 +217,7 @@ export function getOrderedMonths(firm) {
   for (const item of firm.expenses || []) {
     months.add(item.month || monthFromDate(item.date));
   }
-  for (const item of firm.balanceEntries || []) {
+  for (const item of getBalanceEntries(firm)) {
     months.add(monthFromDate(item.date));
   }
   for (const item of firm.walletEntries || []) {
@@ -205,7 +226,7 @@ export function getOrderedMonths(firm) {
   for (const item of firm.invoices || []) {
     months.add(getInvoiceMonthKey(item));
   }
-  for (const item of firm.compensationEntries || []) {
+  for (const item of compensationEntries) {
     if (item.period && item.period !== '__out_of_period__') {
       months.add(item.period);
     } else if (item.date) {
@@ -216,11 +237,11 @@ export function getOrderedMonths(firm) {
   return Array.from(months).sort().reverse();
 }
 
-export function getMonthFinancialEntries(firm, month) {
+export function getMonthFinancialEntries(firm, month, compensationEntries = getCompensationEntries(firm)) {
   const invoices = firm.invoices || [];
   const invoiceMap = new Map(invoices.map((invoice) => [invoice.id, invoice]));
   const ownInvoices = invoices.filter((invoice) =>
-    invoice.kind === 'own'
+    (invoice.kind || 'own') === 'own'
     && !invoice.skipAccounting
     && getInvoiceMonthKey(invoice) === month
   );
@@ -246,7 +267,7 @@ export function getMonthFinancialEntries(firm, month) {
       })
       .map((invoice) => ({
         id: `invoice-expense-${invoice.id}`,
-        date: invoice.issueDate,
+        date: getInvoiceDate(invoice),
         month: getInvoiceMonthKey(invoice),
         category: invoice.category || 'inne',
         amount: roundCurrency(invoice.amount || 0),
@@ -286,8 +307,8 @@ export function getMonthFinancialEntries(firm, month) {
       })),
   ];
 
-  const balanceEntries = (firm.balanceEntries || []).filter((entry) => monthFromDate(entry.date) === month);
-  const compensationEntries = getCompensationEntries(firm).filter((entry) => {
+  const balanceEntries = getBalanceEntries(firm).filter((entry) => monthFromDate(entry.date) === month);
+  const monthCompensationEntries = compensationEntries.filter((entry) => {
     const entryMonth = entry.period && entry.period !== '__out_of_period__'
       ? entry.period
       : monthFromDate(entry.date);
@@ -300,12 +321,28 @@ export function getMonthFinancialEntries(firm, month) {
     expenses,
     walletEntries,
     balanceEntries,
-    compensationEntries,
+    compensationEntries: monthCompensationEntries,
   };
 }
 
-export function calculateFirmLedger(firm) {
-  const months = getOrderedMonths(firm);
+export function getBudgetExpenses(firm, year) {
+  const amountsByDate = new Map();
+  for (let monthNumber = 1; monthNumber <= 12; monthNumber++) {
+    const month = `${year}-${String(monthNumber).padStart(2, '0')}`;
+    const { expenses } = getMonthFinancialEntries(firm, month, []);
+    for (const expense of expenses) {
+      if (expense.countsTowardBudget === false) continue;
+      const date = expense.date?.startsWith(month + '-') ? expense.date.slice(0, 10) : month + '-01';
+      const cents = Math.round(roundCurrency(expense.amount) * 100);
+      amountsByDate.set(date, (amountsByDate.get(date) || 0) + cents);
+    }
+  }
+  return [...amountsByDate.entries()].map(([date, amountCents]) => ({ date, amountCents }));
+}
+
+export function calculateFirmLedger(firm, today) {
+  const compensationEntries = getCompensationEntries(firm, today);
+  const months = getOrderedMonths(firm, compensationEntries);
   const monthConfigMap = getMonthConfigMap(firm);
   const adBudgetEntries = getAdBudgetEntries(firm);
   const totalAdOnlyBudget = sum(adBudgetEntries.map((entry) => entry.amount));
@@ -334,12 +371,13 @@ export function calculateFirmLedger(firm) {
       ownInvoices: monthOwnInvoices,
       externalInvoices: monthExternalInvoices,
       compensationEntries: monthCompensationEntries,
-    } = getMonthFinancialEntries(firm, month);
+    } = getMonthFinancialEntries(firm, month, compensationEntries);
 
     const budget = roundCurrency(monthConfig.budget || 0);
     const compensationPercent = roundCurrency(monthConfig.compensationPercent || 0);
     const suggestedCompensation = roundCurrency((budget * compensationPercent) / 100);
     const compensation = sum(monthCompensationEntries.map((entry) => entry.amount));
+    const outstandingCompensation = sum(monthCompensationEntries.filter((entry) => !entry.paid).map((entry) => entry.amount));
     const adInjection = budget;
     const adCarryIn = carryAd;
     const settlementCarryIn = settlement;
@@ -348,7 +386,7 @@ export function calculateFirmLedger(firm) {
       monthExpenses.filter((expense) => expense.countsTowardBudget !== false).map((expense) => expense.amount)
     );
     const ownPaidExpenses = sum(
-      monthExpenses.filter((expense) => expense.payer === 'my_funds').map((expense) => expense.amount)
+      monthExpenses.filter((expense) => (expense.payer || 'my_funds') === 'my_funds').map((expense) => expense.amount)
     );
     const clientCardExpenses = sum(
       monthExpenses.filter((expense) => expense.payer === 'client_card').map((expense) => expense.amount)
@@ -373,16 +411,15 @@ export function calculateFirmLedger(firm) {
     );
     const balanceNet = roundCurrency(balanceAdded - balanceRemoved);
 
-    const walletIncome = sum(
-      monthWalletEntries.filter((e) => e.type === 'income').map((e) => e.amount)
-    );
+    const incomeEntries = monthWalletEntries.filter((entry) => (entry.type || 'income') === 'income');
+    const walletIncome = sum(incomeEntries.map((entry) => entry.amount));
     const walletExpenses = sum(
       monthWalletEntries.filter((e) => e.type === 'expense').map((e) => e.amount)
     );
     const walletNet = roundCurrency(walletIncome - walletExpenses);
     const paymentsReceived = sum(
-      monthWalletEntries
-        .filter((entry) => entry.type === 'income' && entry.source !== 'invoice')
+      incomeEntries
+        .filter((entry) => entry.source !== 'invoice')
         .map((entry) => entry.amount)
     );
     const clientCoveredDirectly = clientBudgetPaidExpenses;
@@ -392,7 +429,7 @@ export function calculateFirmLedger(firm) {
         .map((invoice) => invoice.amount)
     );
     const settlementNetChange = roundCurrency(
-      unpaidOwnInvoices + ownPaidExpenses + compensation + balanceNet - paymentsReceived
+      unpaidOwnInvoices + ownPaidExpenses + outstandingCompensation + balanceNet - paymentsReceived
     );
 
     // Logika: najpierw zaciąga z bieżącego okresu, potem z przeniesienia
@@ -418,6 +455,7 @@ export function calculateFirmLedger(firm) {
       budget,
       compensationPercent,
       compensation,
+      outstandingCompensation,
       suggestedCompensation,
       compensationEntries: monthCompensationEntries,
       adInjection,
@@ -465,6 +503,8 @@ export function calculateFirmLedger(firm) {
   const monthlyBudgetTotal = sum(rows.map((row) => row.budget));
   const totalBudget = roundCurrency(monthlyBudgetTotal + totalAdOnlyBudget);
   const totalCompensation = sum(rows.map((row) => row.compensation));
+  const totalOutstandingCompensation = sum(rows.map((row) => row.outstandingCompensation));
+  const totalUnpaidOwnInvoices = sum(rows.map((row) => row.unpaidOwnInvoices));
   const totalSuggestedCompensation = sum(rows.map((row) => row.suggestedCompensation));
   const totalBalanceAdded = sum(rows.map((row) => row.balanceAdded));
   const totalBalanceRemoved = sum(rows.map((row) => row.balanceRemoved));
@@ -492,6 +532,8 @@ export function calculateFirmLedger(firm) {
       totalAdOnlyBudget,
       totalChargeableAdBudget,
       totalCompensation,
+      totalOutstandingCompensation,
+      totalUnpaidOwnInvoices,
       totalSuggestedCompensation,
       totalBalanceAdded,
       totalBalanceRemoved,
@@ -561,6 +603,7 @@ export function summarizeLedgerScope(ledger, selectedMonth, referenceDate = new 
   const totalBudget = roundCurrency(sum(rows.map((row) => row.budget)) + adOnlyBudget);
   const totalCompensation = sum(rows.map((row) => row.compensation));
   const totalSuggestedCompensation = sum(rows.map((row) => row.suggestedCompensation || 0));
+  const totalOutstandingCompensation = sum(rows.map((row) => row.outstandingCompensation ?? row.compensation));
   const totalAdInjection = sum(rows.map((row) => row.adInjection));
   const totalExpenses = sum(rows.map((row) => row.expensesTotal));
   const totalOwnPaidExpenses = sum(rows.map((row) => row.ownPaidExpenses));
@@ -572,11 +615,7 @@ export function summarizeLedgerScope(ledger, selectedMonth, referenceDate = new 
   const totalSettlementNet = roundCurrency(sum(rows.map((row) => row.settlementNetChange)) + chargeableAdBudget);
   const adCarryIn = oldestRow?.adCarryIn || 0;
   const adBalance = roundCurrency(adCarryIn + totalAdInjection + adOnlyBudget - totalExpenses);
-  const settlementBalance = roundCurrency(
-    totalOwnPaidExpenses + totalCompensation + totalBalanceNet - totalPaymentsReceived
-    + sum(rows.map((row) => row.unpaidOwnInvoices || 0))
-    + chargeableAdBudget
-  );
+  const settlementBalance = totalSettlementNet;
 
   return {
     months: scopeMonths,
@@ -588,6 +627,7 @@ export function summarizeLedgerScope(ledger, selectedMonth, referenceDate = new 
     adOnlyBudget,
     chargeableAdBudget,
     totalCompensation,
+    totalOutstandingCompensation,
     totalSuggestedCompensation,
     totalAdInjection,
     totalExpenses,
