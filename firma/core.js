@@ -18,6 +18,7 @@ import {
   syncFromCloud,
 } from './storage.js?v=42';
 import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, clientPath, readPanelRoute } from './routes.mjs?v=4';
+import { receivables } from './receivables.mjs?v=2';
 
 // --- Icons ---
 export function icon(name) {
@@ -410,21 +411,24 @@ export function updateTopbar(state, activeTab) {
   container.innerHTML = `<nav class="finance-nav" aria-label="Panel klienta">
     <a class="icon-button" href="${PANEL_HOME_PATH}" aria-label="Powrót do panelu głównego">${icon('arrowLeft')}</a>
     <select class="finance-picker" data-action="select-firm-dropdown" aria-label="Wybierz firmę">
-      ${state.firms.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === firm.id ? 'selected' : ''}>${escapeHtml(firmDisplayName(item))}</option>`).join('')}
+      ${groupFirms(state.firms).filter(({ firms }) => firms.length).map(({ title, firms }) => `
+        <optgroup label="${escapeHtml(title)}">
+          ${firms.map(({ id, name }) => `<option value="${escapeHtml(id)}" ${id === firm.id ? 'selected' : ''}>${escapeHtml(name)}</option>`).join('')}
+        </optgroup>
+      `).join('')}
     </select>
     <div class="tab-row">${tabLink('budget', 'Finanse')}${tabLink('operations', 'Operacje')}</div>
     ${renderSyncIndicator()}
   </nav>`;
 }
 
-// --- Firm List (shared by the company pages) ---
-export function renderFirmList(state) {
+function groupFirms(firms) {
   const unsettled = [];
   const settled = [];
   const own = [];
-  for (const firm of state.firms) {
+  for (const firm of firms) {
     const name = firmDisplayName(firm) || 'Firma bez nazwy';
-    const { totals: { amountDue } } = calculateFirmLedger(firm);
+    const amountDue = receivables(firm).amountDueCents / 100;
     const group = firm.isOwnFirm ? own : amountDue > 0 ? unsettled : settled;
     group.push({ id: firm.id, name, nameLength: [...name.normalize('NFC')].length, amountDue });
   }
@@ -436,6 +440,12 @@ export function renderFirmList(state) {
   for (const { firms } of sections) {
     firms.sort((a, b) => a.nameLength - b.nameLength || a.name.localeCompare(b.name, 'pl'));
   }
+  return sections;
+}
+
+// --- Firm List (shared by the company pages) ---
+export function renderFirmList(state) {
+  const sections = groupFirms(state.firms);
 
   return `
     <div class="firm-list-page">

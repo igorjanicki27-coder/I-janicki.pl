@@ -39,10 +39,10 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=57';
+} from './core.js?v=58';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { openInvoicePreview } from './invoice.js?v=28';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=10';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=11';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,

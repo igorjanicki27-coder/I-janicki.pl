@@ -17,7 +17,7 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=57';
+} from './core.js?v=58';
 import { openInvoicePreview } from './invoice.js?v=28';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
 
