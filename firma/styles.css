@@ -1148,6 +1148,10 @@ svg {
   background: rgba(255, 255, 255, 0.06);
   border-color: rgba(255, 255, 255, 0.15);
   font-weight: 600;
+}
+
+.month-picker select,
+#compensationScheduleForm select {
   cursor: pointer;
   appearance: none;
   -webkit-appearance: none;
@@ -4946,7 +4950,35 @@ details[open] > summary.operation-heading::before { transform: rotate(45deg); }
   color: var(--text-muted);
 }
 
-.budget-actions,
+.panel-head:has(> .budget-actions) {
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.budget-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+
+.budget-actions .month-picker {
+  flex: 0 1 150px;
+  min-width: 78px;
+}
+
+.budget-actions select {
+  height: 38px;
+  padding: 0 26px 0 12px;
+  background-position: right 8px center;
+}
+
+.budget-actions .finance-icon-button {
+  flex-basis: 36px;
+  height: 38px;
+}
+
 .invoice-file-actions {
   display: flex;
   flex-wrap: wrap;
@@ -4974,10 +5006,6 @@ details[open] > summary.operation-heading::before { transform: rotate(45deg); }
   padding: 0;
   margin: 0;
   border: 0;
-}
-
-.external-invoice-kind {
-  justify-self: end;
 }
 
 .invoice-drop-zone {
@@ -5139,17 +5167,21 @@ details[open] > summary.operation-heading::before { transform: rotate(45deg); }
   gap: 12px;
 }
 .finance-nav {
+  --finance-control-height: 42px;
   display: grid;
-  grid-template-columns: 42px minmax(0, 1fr) max-content minmax(0, 1fr) 42px;
+  grid-template-columns: var(--finance-control-height) minmax(0, 1fr) max-content minmax(0, 1fr) var(--finance-control-height);
   align-items: center;
   gap: 12px;
   width: 100%;
 }
-.finance-nav .tab-row { grid-column: 3; width: auto; justify-self: center; }
+.finance-nav > :is(.icon-button, .finance-picker, .tab-row) { height: var(--finance-control-height); }
+.finance-nav > .icon-button { width: var(--finance-control-height); }
+.finance-nav .tab-row { grid-column: 3; width: auto; justify-self: center; padding: 3px; }
+.topbar .finance-nav .tab-button { height: 100%; min-height: 0; padding-block: 0; }
 .finance-nav .sync-indicator { grid-column: 5; justify-self: end; }
 .finance-picker { min-width: 0; max-width: 100%; justify-self: start; padding: 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 @media (max-width: 600px) {
-  .finance-nav { grid-template-columns: 42px minmax(0, 1fr) 42px; gap: 6px; }
+  .finance-nav { grid-template-columns: var(--finance-control-height) minmax(0, 1fr) var(--finance-control-height); gap: 6px; }
   .finance-nav .tab-row { grid-column: 1 / -1; grid-row: 2; }
   .finance-nav .sync-indicator { grid-column: 3; grid-row: 1; }
 }
@@ -5311,3 +5343,65 @@ details[open] > summary.deposit-heading::before { transform: rotate(45deg); }
 }
 .finance-list-dialog > details { margin-top: 8px; border-top: 1px solid var(--border); }
 .finance-list-dialog summary { cursor: pointer; padding: 12px 0; font-weight: 600; }
+
+#compensationScheduleForm {
+  --compensation-control-height: 48px;
+}
+
+#compensationScheduleForm .field {
+  align-content: start;
+}
+
+#compensationScheduleForm :is(input:not([type="hidden"]), select, .compensation-month-field summary strong) {
+  height: var(--compensation-control-height);
+  min-height: var(--compensation-control-height);
+  padding-block: 0;
+  padding-inline: 14px;
+}
+
+#compensationScheduleForm select {
+  padding-inline-end: 38px;
+}
+
+.compensation-month-field summary {
+  display: grid;
+  gap: 8px;
+  cursor: pointer;
+}
+.compensation-month-field summary::-webkit-details-marker { display: none; }
+.compensation-month-field summary strong {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #ffffff;
+  color: var(--text);
+  font-size: .95rem;
+  font-weight: 400;
+}
+.compensation-month-field summary strong::after {
+  content: "";
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-right: 3px;
+  border: solid var(--text-muted);
+  border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.compensation-month-field[open] summary strong::after { transform: rotate(225deg); }
+.compensation-month-calendar {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+.compensation-month-year { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.compensation-month-year button:last-child svg { transform: rotate(180deg); }
+.compensation-month-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; }
+.compensation-month-grid button { min-width: 0; justify-content: center; padding-inline: 3px; font-size: .82rem; }
+.compensation-month-grid button[aria-pressed="true"] { border-color: var(--cyan-strong); color: var(--cyan-strong); font-weight: 700; }

@@ -1,7 +1,7 @@
 import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs?v=2';
 import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit, isPreviousSettlement } from './receivables.mjs?v=2';
 import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs?v=2';
-import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=67';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=69';
 import {
   formatCurrency,
   formatDate,
@@ -52,7 +52,9 @@ import {
   getBudgetPeriods,
   getBudgetPlan,
   getBudgetSpent,
-} from './budget-schedule.mjs?v=1';
+  hasBudgetPlan,
+  removeBudgetPlan,
+} from './budget-schedule.mjs?v=2';
 import { LOGIN_PATH, PANEL_HOME_PATH } from './routes.mjs?v=4';
 import { logout } from './auth.js?v=20';
 
@@ -266,7 +268,11 @@ function renderBudgetPage(firm) {
                   ${years.map((value) => `<option value="${value}" ${value === year ? 'selected' : ''}>${value}</option>`).join('')}
                 </select>
               </label>
-              ${financeIconButton('edit-budget-schedule', schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram', schedule ? 'edit' : 'plus')}
+              ${schedule
+                ? financeIconButton('edit-budget-schedule', 'Zmień harmonogram na ' + year, 'edit')
+                  + financeIconButton('add-budget-schedule', 'Dodaj budżet na inny rok', 'plus')
+                : financeIconButton('edit-budget-schedule', 'Ustaw budżet na ' + year, 'plus')}
+              ${hasBudgetPlan(firm, year) ? financeIconButton('delete-budget-schedule', 'Usuń budżet na ' + year, 'trash', `data-year="${year}"`) : ''}
             </div>
           </div>
           <div class="compensation-summary">
@@ -552,16 +558,18 @@ function openFirmModal(firm = null) {
   }
 }
 
-function openBudgetModal(firm, periodStart = '') {
-  const year = budgetYear ?? Number(warsawDateKey().slice(0, 4));
-  const schedule = firm.budgetSchedules[year];
+function openBudgetModal(firm, { year = budgetYear ?? Number(warsawDateKey().slice(0, 4)), periodStart = '', create = false } = {}) {
+  const schedule = create ? null : firm.budgetSchedules[year];
   const period = periodStart ? getBudgetPlan(firm, year).periods.find(({ startDate }) => startDate === periodStart) : null;
   if (periodStart && !period) return;
   const amountCents = period?.amountCents ?? schedule?.amountCents;
-  const title = period ? 'Zmień kwotę okresu' : schedule ? 'Zmień harmonogram' : 'Ustaw harmonogram';
+  const title = period ? 'Zmień kwotę okresu' : schedule ? 'Zmień harmonogram' : 'Dodaj budżet reklamowy';
   openModal(title, `
     <form id="budgetForm" class="form-grid form-grid--single">
-      <p class="form-hint">${period ? budgetPeriodLabel(period) : `Rok ${year}`}</p>
+      ${period || schedule ? `<p class="form-hint">${period ? budgetPeriodLabel(period) : 'Rok ' + year}</p>`
+        : `<label class="field"><span>Rok budżetu</span>
+          <input type="number" name="year" min="1000" max="9998" step="1" value="${year}" required />
+        </label>`}
       ${period ? '' : labeledInput({
         name: 'frequency', label: 'Częstotliwość', type: 'select',
         value: schedule?.frequency || 'monthly', options: BUDGET_FREQUENCY_OPTIONS.filter(({ value }) => ['monthly', 'quarterly', 'annual', schedule?.frequency].includes(value)),
@@ -577,11 +585,20 @@ function openBudgetModal(firm, periodStart = '') {
 
   const form = document.getElementById('budgetForm');
   const amountInput = form.elements.namedItem('amount');
+  const yearInput = form.elements.namedItem('year');
   amountInput.addEventListener('input', () => amountInput.setCustomValidity(''));
-  form.elements.namedItem(period ? 'amount' : 'frequency').focus();
+  yearInput?.addEventListener('input', () => yearInput.setCustomValidity(''));
+  (yearInput || form.elements.namedItem(period ? 'amount' : 'frequency')).focus();
+
   form.addEventListener('submit', (event) => {
     event.preventDefault();
     const data = new FormData(form);
+    const targetYear = yearInput ? yearInput.valueAsNumber : year;
+    if (yearInput && firm.budgetSchedules[targetYear]) {
+      yearInput.setCustomValidity('Harmonogram na ten rok już istnieje. Wybierz inny rok lub edytuj go na liście budżetów.');
+      yearInput.reportValidity();
+      return;
+    }
     const amount = compensationAmountCents(data.get('amount'));
     if (amount === null || amount > MAX_BUDGET_AMOUNT_CENTS) {
       amountInput.setCustomValidity('Wpisz kwotę z dokładnością do grosza.');
@@ -589,37 +606,56 @@ function openBudgetModal(firm, periodStart = '') {
       return;
     }
 
+    let changes;
     if (period && !schedule) {
-      firm.months.find((entry) => entry.month === period.startDate.slice(0, 7)).budget = amount / 100;
-    } else if (period) {
-      if (amount === schedule.amountCents) delete schedule.overrides[period.startDate];
-      else schedule.overrides[period.startDate] = amount;
+      changes = { months: firm.months.map((entry) => entry.month === period.startDate.slice(0, 7)
+        ? { ...entry, budget: amount / 100 } : entry) };
     } else {
-      const frequency = String(data.get('frequency'));
+      const frequency = period ? schedule.frequency : String(data.get('frequency'));
       if (!BUDGET_FREQUENCY_OPTIONS.some(({ value }) => value === frequency)) return;
-      const draft = { frequency, amountCents: amount, overrides: { ...schedule?.overrides } };
-      if (schedule && frequency !== schedule.frequency && Object.keys(draft.overrides).length) {
-        const newEnds = new Map(getBudgetPeriods(year, draft).map(({ startDate, endDate }) => [startDate, endDate]));
-        const obsolete = getBudgetPeriods(year, schedule).filter(({ startDate, endDate }) =>
+      const draft = { frequency, amountCents: period ? schedule.amountCents : amount, overrides: { ...schedule?.overrides } };
+      if (period) {
+        if (amount === schedule.amountCents) delete draft.overrides[period.startDate];
+        else draft.overrides[period.startDate] = amount;
+      } else if (schedule && frequency !== schedule.frequency && Object.keys(draft.overrides).length) {
+        const newEnds = new Map(getBudgetPeriods(targetYear, draft).map(({ startDate, endDate }) => [startDate, endDate]));
+        const obsolete = getBudgetPeriods(targetYear, schedule).filter(({ startDate, endDate }) =>
           Object.hasOwn(draft.overrides, startDate) && newEnds.get(startDate) !== endDate);
         if (obsolete.length && !window.confirm('Zmiana częstotliwości usunie ręczne kwoty okresów, których daty się zmienią. Zapisać harmonogram?')) return;
         for (const { startDate } of obsolete) delete draft.overrides[startDate];
       }
-      firm.budgetSchedules[year] = draft;
+      changes = { budgetSchedules: { ...firm.budgetSchedules, [targetYear]: draft } };
     }
 
-    firm.updatedAt = new Date().toISOString();
-    appendFirmHistory(firm, {
+    if (!saveFirmFinanceChange(firm, changes, {
       area: 'budget',
       action: period ? 'edit-period' : 'schedule',
       title: period ? 'Zmieniono kwotę okresu' : schedule ? 'Zmieniono harmonogram budżetu' : 'Ustawiono harmonogram budżetu',
       amount: amount / 100,
-      meta: { period: period ? budgetPeriodLabel(period) : String(year) },
-    });
-    persist();
-    closeModal();
+      meta: { period: period ? budgetPeriodLabel(period) : String(targetYear) },
+    })) return;
+    budgetYear = targetYear;
     financeList = 'budget';
     render();
+  });
+}
+
+function openDeleteBudgetModal(firm, year) {
+  if (!hasBudgetPlan(firm, year)) return;
+  const { annualAmountCents } = getBudgetPlan(firm, year);
+  openModal('Usuń budżet na ' + year, `
+    <form id="deleteBudgetForm">
+      <p>Potwierdź usunięcie budżetu reklamowego na ${year} r. wraz z kwotami jego okresów.</p>
+      ${modalActions('Usuń budżet')}
+    </form>`);
+  document.getElementById('deleteBudgetForm').addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (!saveFirmFinanceChange(firm, removeBudgetPlan(firm, year), {
+      area: 'budget', action: 'delete', title: 'Usunięto budżet reklamowy', amount: annualAmountCents / 100,
+      meta: { period: String(year) },
+    })) return;
+    render();
+    void flushSync();
   });
 }
 
@@ -687,6 +723,33 @@ function openCompensationEntryModal(existing = null) {
   });
 }
 
+const calendarMonthFormatter = new Intl.DateTimeFormat('pl-PL', { month: 'long', timeZone: 'UTC' });
+
+function renderCompensationMonthField(name, label, value, calendarYear = Number(value.slice(0, 4))) {
+  return `<details class="field compensation-month-field" data-month-field="${name}">
+    <summary><span>${label}</span><strong>${monthLabel(value)}</strong></summary>
+    <input type="hidden" name="${name}" value="${value}">
+    <div class="compensation-month-calendar">
+      ${renderCompensationMonthCalendar(calendarYear, value)}
+    </div>
+  </details>`;
+}
+
+function renderCompensationMonthCalendar(year, selected) {
+  return `<div class="compensation-month-year">
+    <button class="icon-button" type="button" data-month-year="${year - 1}" aria-label="Poprzedni rok" ${year === 1000 ? 'disabled' : ''}>${icon('arrowLeft')}</button>
+    <strong aria-live="polite">${year}</strong>
+    <button class="icon-button" type="button" data-month-year="${year + 1}" aria-label="Następny rok" ${year === 9998 ? 'disabled' : ''}>${icon('arrowLeft')}</button>
+  </div>
+  <div class="compensation-month-grid">
+    ${Array.from({ length: 12 }, (_, index) => {
+      const key = `${year}-${String(index + 1).padStart(2, '0')}`;
+      const label = calendarMonthFormatter.format(Date.UTC(year, index, 1));
+      return `<button class="ghost-button" type="button" data-compensation-month="${key}" aria-pressed="${selected === key}">${label}</button>`;
+    }).join('')}
+  </div>`;
+}
+
 function openCompensationScheduleModal(firm) {
   const today = warsawDateKey();
   const currentTerms = firm.compensationSchedule.at(-1);
@@ -708,16 +771,17 @@ function openCompensationScheduleModal(firm) {
   const form = document.getElementById('compensationScheduleForm');
   const range = form.querySelector('#compensationRange');
   const preview = form.querySelector('#compensationPreview');
+  let endPeriodEdited = false;
   function periodField(name, label, frequency) {
     if (frequency === 'quarterly') return `<fieldset class="field"><legend>${label}</legend>
       <label>Rok <input name="${name}Year" type="number" value="${year}" min="1000" max="9998" required></label>
       <label>Kwartał <select name="${name}Quarter">${['I', 'II', 'III', 'IV'].map((q, i) =>
-        `<option value="${i+1}" ${quarter === i+1 ? 'selected' : ''}>${q}</option>`).join('')}</select></label></fieldset>`;
-    const week = frequency === 'weekly';
-    return labeledInput({ name, label, type: week ? 'week' : 'month', required: true,
-      value: week ? compensationWeekKey(today) : month, placeholder: week ? 'RRRR-W01' : 'RRRR-MM' });
+        `<option value="${i+1}" ${(name === 'last' ? 4 : quarter) === i + 1 ? 'selected' : ''}>${q}</option>`).join('')}</select></label></fieldset>`;
+    if (frequency === 'monthly') return renderCompensationMonthField(name, label, name === 'last' ? year + '-12' : month);
+    return labeledInput({ name, label, type: 'week', required: true, value: compensationWeekKey(today), placeholder: 'RRRR-W01' });
   }
   function showFields() {
+    endPeriodEdited = false;
     const frequency = form.elements.frequency.value;
     if (frequency === 'annual') {
       range.innerHTML = labeledInput({ name: 'yearMode', label: 'Okres roczny', type: 'select',
@@ -758,9 +822,42 @@ function openCompensationScheduleModal(firm) {
   }
   showFields();
   updatePreview();
+  function setMonth(field, value) {
+    field.querySelector('input').value = value;
+    field.querySelector('summary strong').textContent = monthLabel(value);
+    field.querySelector('.compensation-month-calendar').innerHTML = renderCompensationMonthCalendar(Number(value.slice(0, 4)), value);
+  }
+
+  range.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const field = button.closest('[data-month-field]');
+    if (!field) return;
+    const input = field.querySelector('input');
+    if (button.dataset.monthYear) {
+      const year = Number(button.dataset.monthYear);
+      const direction = year < Number(field.querySelector('.compensation-month-year strong').textContent) ? -1 : 1;
+      field.querySelector('.compensation-month-calendar').innerHTML = renderCompensationMonthCalendar(year, input.value);
+      const next = field.querySelector(`[data-month-year="${year + direction}"]:enabled`);
+      (next || field.querySelector('.compensation-month-grid button')).focus();
+      return;
+    }
+    const selected = button.dataset.compensationMonth;
+    if (!selected) return;
+    setMonth(field, selected);
+    field.open = false;
+    field.querySelector('summary').focus();
+    if (input.name === 'last') endPeriodEdited = true;
+    const last = range.querySelector('[data-month-field="last"]');
+    if (input.name === 'first' && last && !endPeriodEdited) setMonth(last, selected.slice(0, 4) + '-12');
+    updatePreview();
+  });
   form.addEventListener('change', (event) => {
-    if (event.target.name === 'frequency') showFields();
-    if (event.target.name === 'yearMode') showAnnualField();
+    const { name, value } = event.target;
+    if (name === 'frequency') showFields();
+    if (name === 'yearMode') showAnnualField();
+    if (name === 'lastYear' || name === 'lastQuarter') endPeriodEdited = true;
+    if (name === 'firstYear' && !endPeriodEdited) form.elements.lastYear.value = value;
     updatePreview();
   });
   form.addEventListener('submit', (event) => {
@@ -858,27 +955,34 @@ function findCompensationPayment(firm, date) {
   return payment?.dueDate === date ? payment : null;
 }
 
-function saveDeposits(firm, walletEntries, history, { before, after }) {
+function saveFirmFinanceChange(firm, changes, history) {
   const stored = loadState();
   const latest = stored.firms.find((item) => item.id === firm.id);
   if (!latest || latest.updatedAt !== firm.updatedAt) {
-    window.alert('Dane firmy zmieniły się. Sprawdź aktualne wpłaty i ponów zmianę.');
+    window.alert('Dane firmy zmieniły się. Sprawdź aktualne dane i ponów zmianę.');
     window.location.reload();
     return false;
   }
-  const updatedFirm = { ...latest, walletEntries, updatedAt: new Date().toISOString() };
-  const today = warsawDateKey();
-  const meta = {};
-  if (before) meta.previousDeposit = depositOperationDetails(before, receivables(firm, today).depositDetails.get(before));
-  if (after) meta.deposit = depositOperationDetails(after, receivables(updatedFirm, today).depositDetails.get(after));
-  appendFirmHistory(updatedFirm, { ...history, meta });
+  const updatedFirm = { ...latest, ...changes, updatedAt: new Date().toISOString() };
+  appendFirmHistory(updatedFirm, history);
   try {
     state = persistState({ ...stored, ui: state.ui, firms: stored.firms.map((f) => f.id === firm.id ? updatedFirm : f) });
     return true;
   } catch {
-    window.alert('Nie udało się zapisać zmiany wpłat. Spróbuj ponownie.');
+    window.alert('Nie udało się zapisać zmiany. Spróbuj ponownie.');
     return false;
   }
+}
+
+function saveDeposits(firm, walletEntries, history, { before, after }) {
+  const today = warsawDateKey();
+  const meta = {};
+  if (before) meta.previousDeposit = depositOperationDetails(before, receivables(firm, today).depositDetails.get(before));
+  if (after) {
+    const updatedAccount = receivables({ ...firm, walletEntries }, today);
+    meta.deposit = depositOperationDetails(after, updatedAccount.depositDetails.get(after));
+  }
+  return saveFirmFinanceChange(firm, { walletEntries }, { ...history, meta });
 }
 
 function openWalletIncomeModal(entry = null, useAvailableCredit = false) {
@@ -1031,10 +1135,10 @@ async function handleClick(event) {
     if (financeList === 'budget') budgetYear = Number(warsawDateKey().slice(0, 4));
     return renderFinanceList(firm);
   }
-  if (action === 'add-budget-schedule') {
-    budgetYear = Number(warsawDateKey().slice(0, 4));
-    while (firm.budgetSchedules[budgetYear]) budgetYear++;
-    return openBudgetModal(firm);
+  if (action === 'add-budget-schedule' && firm) {
+    let year = Number(warsawDateKey().slice(0, 4));
+    while (year < 9998 && hasBudgetPlan(firm, year)) year++;
+    return openBudgetModal(firm, { year, create: true });
   }
   if (action === 'compensation-year-amount') return openYearAmount(firm, target.dataset.year);
   if (action === 'logout') {
@@ -1050,7 +1154,8 @@ async function handleClick(event) {
     return;
   }
   if (action === 'edit-budget-schedule' && firm) return openBudgetModal(firm);
-  if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, target.dataset.start);
+  if (action === 'edit-budget-period' && firm) return openBudgetModal(firm, { periodStart: target.dataset.start });
+  if (action === 'delete-budget-schedule' && firm) return openDeleteBudgetModal(firm, Number(target.dataset.year));
   if (action === 'add-firm') return openFirmModal();
   if (action === 'edit-firm') return openFirmModal(firm);
   if (action === 'edit-compensation-schedule' && firm) return openCompensationScheduleModal(firm);

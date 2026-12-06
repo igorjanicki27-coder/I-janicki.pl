@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getBudgetPeriods, getBudgetPlan, getBudgetSpent, normalizeBudgetSchedules } from '../firma/budget-schedule.mjs';
+import { getBudgetPeriods, getBudgetPlan, getBudgetSpent, hasBudgetPlan, normalizeBudgetSchedules, removeBudgetPlan } from '../firma/budget-schedule.mjs';
 import { getBudgetExpenses } from '../firma/logic.js';
 
 test('budget periods cover the whole calendar year without overlaps', () => {
@@ -50,4 +50,35 @@ test('budget spending respects recorded date, accounting month and opted-out inv
     .filter(({ startDate }) => startDate === '2026-12-05');
   assert.equal(getBudgetSpent(expenses, current), 12550);
   assert.equal(getBudgetSpent(expenses), 14000);
+});
+
+
+test('deleting a single year removes its budget and overrides without reviving older budget entries', () => {
+  const invoice = { kind: 'external', issueDate: '2027-01-03', amount: 25 };
+  const firm = {
+    budgetSchedules: {
+      2026: { frequency: 'annual', amountCents: 50000, overrides: {} },
+      2027: { frequency: 'quarterly', amountCents: 80000, overrides: { '2027-01-01': 90000 } },
+      2028: { frequency: 'annual', amountCents: 30000, overrides: {} },
+    },
+    months: [{ month: '2027-01', budget: 40, note: 'Zachowaj notatkę' }],
+    adBudgetEntries: [{ date: '2027-01-01', amount: 25 }, { date: '2026-01-01', amount: 40 }],
+    invoices: [invoice],
+  };
+  assert.equal(hasBudgetPlan(firm, 2027), true);
+  const updated = { ...firm, ...removeBudgetPlan(firm, 2027) };
+  assert.equal(hasBudgetPlan(updated, 2027), false);
+  assert.equal(getBudgetPlan(updated, 2027).annualAmountCents, 0);
+  assert.equal(getBudgetPlan(updated, 2028).annualAmountCents, 30000);
+  assert.equal(getBudgetPlan(updated, 2026).annualAmountCents, 50000);
+  assert.equal(updated.months[0].note, 'Zachowaj notatkę');
+  assert.equal(updated.invoices[0], invoice);
+  assert.equal(getBudgetSpent(getBudgetExpenses(updated, 2027)), 2500);
+  assert.equal(firm.budgetSchedules[2027].overrides['2027-01-01'], 90000);
+
+  updated.budgetSchedules = normalizeBudgetSchedules({
+    ...updated.budgetSchedules,
+    2027: { frequency: 'monthly', amountCents: 12000, overrides: {} },
+  });
+  assert.equal(getBudgetPlan(updated, 2027).annualAmountCents, 144000);
 });

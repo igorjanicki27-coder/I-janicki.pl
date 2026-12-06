@@ -42,7 +42,7 @@ import {
 } from './core.js?v=57';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { openInvoicePreview } from './invoice.js?v=28';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=9';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=10';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,
@@ -447,10 +447,11 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
   const isEdit = Boolean(existingInvoice);
   const addedDate = warsawDateKey();
   const currentMonth = addedDate.slice(0, 7);
+  const previousMonthEnd = new Date(currentMonth + '-01T00:00:00Z');
+  previousMonthEnd.setUTCDate(0);
+  const defaultMonth = previousMonthEnd.toISOString().slice(0, 7);
   function availableMonths(company) {
-    if (!company) return [currentMonth];
-    const { months } = getInvoiceMonthOptions(company, fixedFirmId ? state.ui.selectedMonth : null);
-    return [...new Set([currentMonth, ...months])].sort().reverse();
+    return getInvoiceMonthOptions(company, currentMonth, defaultMonth);
   }
   const monthOptions = availableMonths(fixedFirm);
 
@@ -460,9 +461,6 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
       <form id="externalInvoiceForm" class="form-grid form-grid--single">
         <fieldset class="external-invoice-fields">
           ${isEdit ? '' : `
-            ${fixedFirm ? `<div class="external-invoice-kind">
-              <button type="button" class="ghost-button" data-action="open-own-invoice">Wystaw fakturę własną</button>
-            </div>` : ''}
             <div class="invoice-drop-zone" data-invoice-drop tabindex="0" aria-label="Pole załącznika faktury">
               <strong>Przeciągnij lub wklej fakturę</strong>
               <span>${ATTACHMENT_HELP}</span>
@@ -485,7 +483,7 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
             ${labeledInput({ name: 'amount', label: 'Kwota', type: 'number', value: existingInvoice?.amount ?? '', min: '0.01', step: '0.01', required: true })}
           </div>
           ${isEdit ? '' : labeledInput({ name: 'month', label: 'Okres rozliczeniowy', type: 'select',
-            value: fixedFirmId && monthOptions.includes(state.ui.selectedMonth) ? state.ui.selectedMonth : currentMonth,
+            value: defaultMonth,
             options: monthOptions.map((month) => ({ value: month, label: monthLabel(month) })),
           })}
           ${labeledInput({ name: 'issueDate', label: 'Data wystawienia', type: 'date',
@@ -523,7 +521,7 @@ function openExternalInvoiceForm(existingInvoice = null, fixedFirm = firm) {
     const months = availableMonths(company);
     const selected = monthSelect.value;
     monthSelect.replaceChildren(...months.map((month) => new Option(monthLabel(month), month)));
-    monthSelect.value = months.includes(selected) ? selected : currentMonth;
+    monthSelect.value = months.includes(selected) ? selected : defaultMonth;
     showError();
   });
 

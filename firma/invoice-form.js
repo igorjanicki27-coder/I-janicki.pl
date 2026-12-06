@@ -2,9 +2,8 @@ import { invoiceOperationDetails } from './operations.mjs?v=2';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { invoicePaymentMode } from './receivables.mjs?v=2';
 import {
-  calculateFirmLedger,
-  currentMonthKey,
   formatCurrency,
+  getOrderedMonths,
   monthLabel,
   roundCurrency,
   uid,
@@ -22,18 +21,9 @@ import {
 import { openInvoicePreview } from './invoice.js?v=28';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
 
-export function getInvoiceMonthOptions(firm, selectedMonth) {
-  const firmMonths = firm ? calculateFirmLedger(firm).months : [];
-  const exactSelectedMonth = selectedMonth && !String(selectedMonth).startsWith('__') ? selectedMonth : null;
-  const months = firmMonths.length ? [...firmMonths] : [exactSelectedMonth || currentMonthKey()];
-  const selected = exactSelectedMonth && months.includes(exactSelectedMonth)
-    ? exactSelectedMonth
-    : months[0];
-
-  return {
-    months,
-    selectedMonth: selected,
-  };
+export function getInvoiceMonthOptions(firm, ...includedMonths) {
+  const firmMonths = firm ? getOrderedMonths(firm) : [];
+  return [...new Set([...firmMonths, ...includedMonths])].sort().reverse();
 }
 
 export function invoiceAccountingFields(invoice) {
@@ -67,9 +57,11 @@ export function openOwnInvoiceForm(context) {
 function openOwnInvoiceDetails(context, prefill = null) {
   const { state, firm: fixedFirm } = context;
   const firm = fixedFirm || state.firms.find((item) => item.id === prefill?.firmId);
-  const issueDate = prefill?.issueDate || warsawDateKey();
-  const { months, selectedMonth } = getInvoiceMonthOptions(firm, fixedFirm ? state.ui.selectedMonth : null);
-  const month = prefill?.month || selectedMonth;
+  const today = warsawDateKey();
+  const issueDate = prefill?.issueDate || today;
+  const currentMonth = today.slice(0, 7);
+  const month = prefill?.month || currentMonth;
+  const months = getInvoiceMonthOptions(firm, currentMonth, month);
   const defaultTitle = (period) => 'Uslugi marketingowe - ' + monthLabel(period);
   let suggestedTitle = defaultTitle(month);
   const firmField = fixedFirm ? '' : labeledInput({
@@ -108,8 +100,9 @@ function openOwnInvoiceDetails(context, prefill = null) {
   firmSelect?.addEventListener('change', () => {
     firmSelect.setCustomValidity('');
     const company = state.firms.find((item) => item.id === firmSelect.value);
-    const { months, selectedMonth } = getInvoiceMonthOptions(company);
     const monthSelect = form.elements.namedItem('month');
+    const months = getInvoiceMonthOptions(company, currentMonth);
+    const selectedMonth = months.includes(monthSelect.value) ? monthSelect.value : currentMonth;
     monthSelect.replaceChildren(...months.map((value) => new Option(monthLabel(value), value)));
     monthSelect.value = selectedMonth;
     const title = form.elements.namedItem('title');

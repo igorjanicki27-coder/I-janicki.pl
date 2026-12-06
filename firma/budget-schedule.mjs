@@ -33,6 +33,22 @@ export function normalizeBudgetSchedules(value) {
   return schedules;
 }
 
+export function hasBudgetPlan(firm, year) {
+  return Boolean(firm.budgetSchedules?.[year]
+    || (firm.months || []).some(({ month, budget }) => month?.startsWith(year + '-') && Number(budget) > 0)
+    || (firm.adBudgetEntries || []).some(({ date }) => date?.startsWith(year + '-')));
+}
+
+export function removeBudgetPlan(firm, year) {
+  const budgetSchedules = { ...firm.budgetSchedules };
+  delete budgetSchedules[year];
+  return {
+    budgetSchedules,
+    months: (firm.months || []).map((entry) => entry.month?.startsWith(year + '-') ? { ...entry, budget: 0 } : entry),
+    adBudgetEntries: (firm.adBudgetEntries || []).filter(({ date }) => !date?.startsWith(year + '-')),
+  };
+}
+
 export function getBudgetPeriods(year, schedule) {
   if (!schedule) return [];
   const yearEnd = Date.UTC(year + 1, 0, 1);
