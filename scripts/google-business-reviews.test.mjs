@@ -72,3 +72,47 @@ test('fetchGoogleBusinessReviews requests and returns only five newest reviews',
   assert.match(calls[1].url, /orderBy=updateTime\+desc/);
   assert.equal(calls[1].options.headers.Authorization, 'Bearer access-token');
 });
+
+const reviewConfiguration = {
+  clientId: 'client-id',
+  clientSecret: 'client-secret',
+  refreshToken: 'refresh-token',
+  accountId: '123',
+  locationId: '456',
+};
+
+test('fetchGoogleBusinessReviews succeeds after a transient HTTP 500', async () => {
+  let reviewRequests = 0;
+  const result = await fetchGoogleBusinessReviews({
+    ...reviewConfiguration,
+    fetchImpl: async (url) => {
+      if (String(url).includes('oauth2.googleapis.com')) {
+        return Response.json({ access_token: 'access-token' });
+      }
+      reviewRequests += 1;
+      if (reviewRequests === 1) return new Response('Temporary failure', { status: 500 });
+      return Response.json({ reviews: [{ reviewId: 'review-1' }] });
+    },
+  });
+
+  assert.equal(reviewRequests, 2);
+  assert.deepEqual(result.reviews.map((review) => review.id), ['review-1']);
+});
+
+for (const [status, expectedRequests] of [[500, 3], [403, 1]]) {
+  test(`fetchGoogleBusinessReviews surfaces HTTP ${status} after ${expectedRequests} request(s)`, async () => {
+    let reviewRequests = 0;
+    await assert.rejects(fetchGoogleBusinessReviews({
+      ...reviewConfiguration,
+      fetchImpl: async (url) => {
+        if (String(url).includes('oauth2.googleapis.com')) {
+          return Response.json({ access_token: 'access-token' });
+        }
+        reviewRequests += 1;
+        return new Response('Request failed', { status });
+      },
+    }), { message: `Google Business Profile returned HTTP ${status}: Request failed` });
+
+    assert.equal(reviewRequests, expectedRequests);
+  });
+}

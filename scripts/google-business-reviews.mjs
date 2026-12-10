@@ -1,3 +1,5 @@
+import { setTimeout as sleep } from 'node:timers/promises';
+
 const STAR_RATINGS = Object.freeze({
   ONE: 1,
   TWO: 2,
@@ -5,6 +7,8 @@ const STAR_RATINGS = Object.freeze({
   FOUR: 4,
   FIVE: 5,
 });
+
+const RETRYABLE_REVIEW_STATUSES = new Set([429, 500, 502, 503, 504]);
 
 function normalizeResourceId(value, prefix) {
   const normalized = String(value || '').trim().replace(/^\/+|\/+$/g, '');
@@ -97,9 +101,18 @@ async function fetchGoogleBusinessReviews({
   endpoint.searchParams.set('pageSize', String(reviewLimit));
   endpoint.searchParams.set('orderBy', 'updateTime desc');
 
-  const response = await fetchImpl(endpoint, {
+  const requestOptions = {
     headers: { Authorization: `Bearer ${accessToken}` },
-  });
+  };
+  let response = await fetchImpl(endpoint, requestOptions);
+  for (const delay of [1000, 2000]) {
+    if (!RETRYABLE_REVIEW_STATUSES.has(response.status)) break;
+
+    console.warn(`Google Business Profile returned HTTP ${response.status}. Retrying the reviews request.`);
+    await response.body?.cancel();
+    await sleep(delay + Math.floor(Math.random() * 500));
+    response = await fetchImpl(endpoint, requestOptions);
+  }
   const data = await readJson(response, 'Google Business Profile');
   const safeProfileUrl = normalizePublicUrl(profileUrl);
   const safeReviewUrl = normalizePublicUrl(reviewUrl);

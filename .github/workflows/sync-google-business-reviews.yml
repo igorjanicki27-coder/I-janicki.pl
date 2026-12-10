@@ -45,13 +45,14 @@ jobs:
 
       - name: Checkout repository
         if: steps.configuration.outputs.ready == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Setup Node.js
         if: steps.configuration.outputs.ready == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v5
         with:
-          node-version: 20
+          node-version: 24
+          package-manager-cache: false
 
       - name: Fetch the five newest reviews
         if: steps.configuration.outputs.ready == 'true'
