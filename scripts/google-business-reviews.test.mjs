@@ -99,7 +99,7 @@ test('fetchGoogleBusinessReviews succeeds after a transient HTTP 500', async () 
   assert.deepEqual(result.reviews.map((review) => review.id), ['review-1']);
 });
 
-for (const [status, expectedRequests] of [[500, 3], [403, 1]]) {
+for (const [status, expectedRequests] of [[500, 2], [403, 1]]) {
   test(`fetchGoogleBusinessReviews surfaces HTTP ${status} after ${expectedRequests} request(s)`, async () => {
     let reviewRequests = 0;
     await assert.rejects(fetchGoogleBusinessReviews({

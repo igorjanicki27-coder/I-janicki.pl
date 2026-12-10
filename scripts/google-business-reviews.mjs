@@ -105,12 +105,10 @@ async function fetchGoogleBusinessReviews({
     headers: { Authorization: `Bearer ${accessToken}` },
   };
   let response = await fetchImpl(endpoint, requestOptions);
-  for (const delay of [1000, 2000]) {
-    if (!RETRYABLE_REVIEW_STATUSES.has(response.status)) break;
-
+  if (RETRYABLE_REVIEW_STATUSES.has(response.status)) {
     console.warn(`Google Business Profile returned HTTP ${response.status}. Retrying the reviews request.`);
     await response.body?.cancel();
-    await sleep(delay + Math.floor(Math.random() * 500));
+    await sleep(1000 + Math.floor(Math.random() * 500));
     response = await fetchImpl(endpoint, requestOptions);
   }
   const data = await readJson(response, 'Google Business Profile');
