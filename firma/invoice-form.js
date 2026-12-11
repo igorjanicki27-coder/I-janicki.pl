@@ -17,9 +17,10 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=58';
-import { openInvoicePreview } from './invoice.js?v=28';
+} from './core.js?v=60';
+import { openInvoicePreview } from './invoice.js?v=31';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
+import { loadState } from './storage.js?v=43';
 
 export function getInvoiceMonthOptions(firm, ...includedMonths) {
   const firmMonths = firm ? getOrderedMonths(firm) : [];
@@ -144,6 +145,16 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
   if (!firm) return openOwnInvoiceDetails(context, details);
 
   const isEdit = !!existingInvoice;
+  function isEditBlocked() {
+    if (!isEdit) return false;
+    const savedFirm = loadState().firms.find((item) => item.id === firm.id);
+    const savedInvoice = savedFirm?.invoices.find((item) => item.id === existingInvoice.id);
+    if (!(savedInvoice || existingInvoice).editLock?.locked) return false;
+    window.alert('Edycja tej faktury jest zablokowana. Aby wprowadzić zmiany, wybierz „Odblokuj edycję”.');
+    return true;
+  }
+
+  if (isEditBlocked()) return;
   let items = existingInvoice?.items?.length
     ? existingInvoice.items.map((it) => ({ id: it.id || uid(), description: it.description || '', quantity: it.quantity || 1, unitPrice: it.unitPrice ?? '' }))
     : [{ id: uid(), description: details.title, quantity: 1, unitPrice: '' }];
@@ -266,6 +277,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
 
   form.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (isEditBlocked()) return;
     const itemsData = items.filter((it) => parseFloat(it.unitPrice) > 0).map((it) => ({
       description: it.description || details.title,
       quantity: it.quantity || 1,
@@ -323,6 +335,7 @@ function openOwnInvoicePositions(context, details, existingInvoice = null) {
       firm,
       issuer: state.settings.issuer,
       onSave: () => {
+        if (isEditBlocked()) return;
         const previousInvoice = isEdit ? invoiceOperationDetails(existingInvoice) : null;
         if (isEdit) {
           Object.assign(existingInvoice, invoice);

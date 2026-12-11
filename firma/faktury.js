@@ -15,9 +15,10 @@ import {
 import {
   deleteAttachment,
   getAttachment,
+  loadState,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=42';
+} from './storage.js?v=43';
 import {
   icon,
   escapeHtml,
@@ -39,10 +40,10 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=58';
+} from './core.js?v=60';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
-import { openInvoicePreview } from './invoice.js?v=28';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=11';
+import { exportInvoiceDirect, openInvoicePreview } from './invoice.js?v=31';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=15';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,
@@ -62,8 +63,8 @@ const modalRoot = document.getElementById('modalRoot');
 const ATTACHMENT_ACCEPT = '.pdf,.zip,.jpg,.jpeg,.png,.webp,.gif,.heic,.heif,image/*,application/zip,application/x-zip-compressed';
 const ATTACHMENT_HELP = `PDF, zdjęcie lub ZIP, do ${Math.round(MAX_ATTACHMENT_BYTES / 1024 / 1024)} MB`;
 
-function persist() {
-  state = persistState(state);
+function persist(nextState = state) {
+  state = persistState(nextState);
   financePage?.onSave(state);
   firm = getSelectedFirm(state);
   rememberContext(state);
@@ -97,6 +98,29 @@ function findInvoiceGlobal(invoiceId, firmId) {
   const inv = f.invoices.find((x) => x.id === invoiceId);
   if (!inv) return null;
   return { invoice: inv, firm: f };
+}
+
+function renderInvoiceEditLockStatus(invoice) {
+  return invoice.editLock?.locked ? '<span class="table-subline">Edycja zablokowana</span>' : '';
+}
+
+function renderInvoiceExportActions(invoice, owner) {
+  const invoiceTarget = `data-inv="${invoice.id}" data-firm="${owner.id}"`;
+  return `
+    <button class="table-action-btn" type="button" data-action="download-invoice-pdf" ${invoiceTarget}>${icon('download')} Pobierz PDF</button>
+    <button class="table-action-btn" type="button" data-action="print-invoice" ${invoiceTarget}>${icon('printer')} Drukuj</button>
+  `;
+}
+
+function renderInvoiceEditActions(invoice, owner) {
+  const locked = invoice.editLock?.locked;
+  const invoiceTarget = `data-inv="${invoice.id}" data-firm="${owner.id}"`;
+  return `
+    ${locked ? '' : `<button class="table-action-btn" type="button" data-action="edit-invoice" ${invoiceTarget}>${icon('edit')} Edytuj</button>`}
+    ${invoice.kind === 'own' ? `<button class="table-action-btn" type="button"
+      data-action="${locked ? 'unlock-invoice-edit' : 'lock-invoice-edit'}" ${invoiceTarget}>
+      ${icon('lock')} ${locked ? 'Odblokuj edycję' : 'Zablokuj przed edycją'}</button>` : ''}
+  `;
 }
 
 function renderAllOwnInvoicesView() {
@@ -145,18 +169,20 @@ function renderAllOwnInvoicesView() {
                   <td class="col-date" data-label="Data">${formatDate(getInvoiceDate(invoice))}</td>
                   <td class="col-title" data-label="Tytuł">
                     <strong>${escapeHtml(invoice.title || '-')}</strong>
+                    ${renderInvoiceEditLockStatus(invoice)}
                   </td>
                   <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
                   <td class="col-amount" data-label="Kwota"><div>${renderInvoiceAmount(invoice, firm)}</div></td>
                   <td class="col-firm" data-label="Firma">${escapeHtml(firmDisplayName(firm))}</td>
                   <td class="col-actions" data-label="Akcje">
                     <div class="actions-dropdown">
-                      <button class="mini-button actions-toggle" type="button" data-action="toggle-global-actions" data-inv="${invoice.id}" data-firm="${firm.id}" title="Akcje">⋯</button>
-                      <div class="actions-menu" data-global-actions-menu="${invoice.id}">
+                      <button class="mini-button actions-toggle" type="button" data-action="toggle-actions" title="Akcje">⋯</button>
+                      <div class="actions-menu">
                         <button class="table-action-btn" type="button" data-action="preview-global-invoice" data-inv="${invoice.id}" data-firm="${firm.id}" title="Podgląd faktury">${icon('eye')} Podgląd</button>
+                        ${renderInvoiceExportActions(invoice, firm)}
                         <button class="table-action-btn" type="button" data-action="view-global-invoice" data-inv="${invoice.id}" data-firm="${firm.id}" title="Szczegóły">${icon('file')} Szczegóły</button>
-                        <button class="table-action-btn" type="button" data-action="edit-global-invoice" data-inv="${invoice.id}" data-firm="${firm.id}" title="Edytuj">${icon('edit')} Edytuj</button>
-                        ${invoice.attachmentIds?.length ? `<button class="table-action-btn" type="button" data-action="download-global-attachment" data-inv="${invoice.id}" data-firm="${firm.id}" title="Pobierz">${icon('download')} Pobierz</button>` : ''}
+                        ${renderInvoiceEditActions(invoice, firm)}
+                        ${invoice.attachmentIds?.length ? `<button class="table-action-btn" type="button" data-action="download-global-attachment" data-inv="${invoice.id}" data-firm="${firm.id}">${icon('download')} Pobierz załączniki</button>` : ''}
                       </div>
                     </div>
                   </td>
@@ -211,6 +237,7 @@ function renderInvoiceRow(invoice, index, showActions, item) {
           ${invoice.kind === 'external' && invoice.vendor && invoice.title ? `<span class="table-subline">${escapeHtml(invoice.vendor)}</span>` : ''}
           <span class="table-subline">${paymentLabel}</span>
           ${budgetFlag}
+          ${renderInvoiceEditLockStatus(invoice)}
         </div>
       </td>
       <td class="col-number" data-label="Nr FV">${escapeHtml(invoice.number || '-')}</td>
@@ -221,12 +248,13 @@ function renderInvoiceRow(invoice, index, showActions, item) {
       ${!showActions ? '' : `
         <td class="col-actions" data-label="Akcje">
           <div class="actions-dropdown">
-            <button class="mini-button actions-toggle" type="button" data-action="toggle-actions" data-id="${invoice.id}" title="Akcje">⋯</button>
-            <div class="actions-menu" data-actions-menu="${invoice.id}">
+            <button class="mini-button actions-toggle" type="button" data-action="toggle-actions" title="Akcje">⋯</button>
+            <div class="actions-menu">
               <button class="table-action-btn" type="button" data-action="preview-invoice" data-id="${invoice.id}" title="Podglad faktury">${icon('eye')} Podglad</button>
+              ${own ? renderInvoiceExportActions(invoice, firm) : ''}
               <button class="table-action-btn" type="button" data-action="view-invoice" data-id="${invoice.id}" title="Szczegoly">${icon('file')} Szczegoly</button>
-              <button class="table-action-btn" type="button" data-action="download-attachment" data-id="${invoice.id}" title="Pobierz">${icon('download')} Pobierz</button>
-              <button class="table-action-btn" type="button" data-action="edit-invoice" data-id="${invoice.id}" title="Edytuj">${icon('edit')} Edytuj</button>
+              ${!own || invoice.attachmentIds?.length ? `<button class="table-action-btn" type="button" data-action="download-attachment" data-id="${invoice.id}">${icon('download')} ${own ? 'Pobierz załączniki' : 'Pobierz'}</button>` : ''}
+              ${renderInvoiceEditActions(invoice, firm)}
               ${invoice.status !== 'cancelled' ? `<button class="table-action-btn tone-amber" type="button" data-action="cancel-invoice" data-id="${invoice.id}">${icon('x-circle')} Anuluj</button>` : ''}
               <button class="table-action-btn tone-danger" type="button" data-action="delete-invoice" data-id="${invoice.id}" title="Usun">${icon('trash')} Usun</button>
             </div>
@@ -299,7 +327,7 @@ function openInvoicesKindModal(kind) {
   const titles = { own: 'Faktury wlasne', external: 'Faktury zewnetrzne', cancelled: 'Faktury anulowane' };
   const invoices = getFilteredInvoices(kind);
   const title = titles[kind] || 'Faktury';
-  openModal(title, renderInvoiceTable(invoices, 'Brak faktur tego typu.', true), { wide: true });
+  openModal(title, `<div data-invoice-kind-filter="${kind}">${renderInvoiceTable(invoices, 'Brak faktur tego typu.', true)}</div>`, { wide: true });
 }
 
 function monthLabelSafe(value) {
@@ -849,7 +877,7 @@ export function handleInvoiceClick(event) {
 
   if (action === 'close-modal') return closeModal();
   // Zamknij menu akcji po kliknieciu dowolnej akcji (oprocz toggle)
-  if (action !== 'toggle-actions' && action !== 'toggle-global-actions' && action !== 'toggle-display-filter') {
+  if (action !== 'toggle-actions' && action !== 'toggle-display-filter') {
     document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
   }
 
@@ -905,27 +933,19 @@ export function handleInvoiceClick(event) {
         void downloadAttachmentById(attachmentId);
       }
     } else {
-      // Brak załącznika - otwórz podgląd i automatycznie wywołaj druk
       openInvoicePreview({
         invoice,
         firm,
         issuer: state.settings.issuer,
-        onCancel: () => {},
+        downloadOnLoad: true,
       });
-      setTimeout(() => {
-        const overlay = document.getElementById('invoicePreviewOverlay');
-        if (!overlay) return;
-        const iframe = overlay.querySelector('iframe');
-        if (!iframe) return;
-        try {
-          iframe.contentWindow.focus();
-          iframe.contentWindow.print();
-        } catch (_) {
-          window.print();
-        }
-      }, 800);
     }
     return;
+  }
+  if (action === 'download-invoice-pdf' || action === 'print-invoice') {
+    const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
+    if (result?.invoice.kind !== 'own') return;
+    return void exportInvoiceDirect({ ...result, issuer: state.settings.issuer, print: action === 'print-invoice' });
   }
   if (action === 'view-invoice') {
     const invoice = findInvoice(target.dataset.id);
@@ -936,35 +956,16 @@ export function handleInvoiceClick(event) {
   if (action === 'toggle-actions') {
     const menu = target.closest('.actions-dropdown')?.querySelector('.actions-menu');
     if (!menu) return;
-    // Zamknij wszystkie inne menu
     document.querySelectorAll('.actions-menu.open').forEach((m) => {
       if (m !== menu) m.classList.remove('open');
     });
-    // Ustaw pozycje fixed wzgledem przycisku (menu nie jest ucinane przez overflow table-wrap)
-    const isOpen = menu.classList.contains('open');
-    if (!isOpen) {
-      const btn = target.closest('.actions-toggle') || target;
-      const rect = btn.getBoundingClientRect();
-      menu.style.left = Math.max(8, rect.right - 180) + 'px';
-      menu.style.top = (rect.bottom + 4) + 'px';
-    }
-    menu.classList.toggle('open');
-    return;
-  }
-  if (action === 'toggle-global-actions') {
-    const menu = document.querySelector(`[data-global-actions-menu="${target.dataset.inv}"]`);
-    if (!menu) return;
-    document.querySelectorAll('.actions-menu.open').forEach((m) => {
-      if (m !== menu) m.classList.remove('open');
-    });
-    const isOpen = menu.classList.contains('open');
-    if (!isOpen) {
-      const btn = target.closest('.actions-toggle') || target;
-      const rect = btn.getBoundingClientRect();
-      menu.style.left = Math.max(8, rect.right - 180) + 'px';
-      menu.style.top = (rect.bottom + 4) + 'px';
-    }
-    menu.classList.toggle('open');
+    if (!menu.classList.toggle('open')) return;
+    const rect = target.getBoundingClientRect();
+    menu.style.left = '0px';
+    const { width, height } = menu.getBoundingClientRect();
+    const top = rect.bottom + height + 4 > window.innerHeight - 8 ? rect.top - height - 4 : rect.bottom + 4;
+    menu.style.left = Math.max(8, Math.min(rect.right - width, window.innerWidth - width - 8)) + 'px';
+    menu.style.top = Math.max(8, top) + 'px';
     return;
   }
   if (action === 'preview-global-invoice') {
@@ -991,13 +992,6 @@ export function handleInvoiceClick(event) {
     if (!result) return;
     openInvoiceDetailModal(result.invoice, result.firm);
     return;
-  }
-  if (action === 'edit-global-invoice') {
-    const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
-    if (!result) return;
-    closeModal();
-    document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
-    return openInvoiceEdit(result.invoice, result.firm);
   }
   if (action === 'download-global-attachment') {
     const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
@@ -1055,11 +1049,31 @@ export function handleInvoiceClick(event) {
     return render();
   }
   if (action === 'edit-invoice') {
-    const invoice = findInvoice(target.dataset.id);
-    if (!invoice) return;
+    const result = findInvoiceGlobal(target.dataset.inv, target.dataset.firm);
+    if (!result) return;
     closeModal();
-    document.querySelectorAll('.actions-menu.open').forEach((m) => m.classList.remove('open'));
-    return openInvoiceEdit(invoice);
+    return openInvoiceEdit(result.invoice, result.firm);
+  }
+  if (action === 'lock-invoice-edit' || action === 'unlock-invoice-edit') {
+    const latest = loadState();
+    const owner = latest.firms.find((item) => item.id === target.dataset.firm);
+    const invoice = owner?.invoices.find((item) => item.id === target.dataset.inv);
+    if (invoice?.kind !== 'own') return;
+
+    const locked = action === 'lock-invoice-edit';
+    const updatedAt = new Date().toISOString();
+    invoice.editLock = { locked, updatedAt };
+    owner.updatedAt = updatedAt;
+    const filter = target.closest('[data-invoice-kind-filter]')?.dataset.invoiceKindFilter;
+    try {
+      persist({ ...latest, ui: state.ui });
+    } catch {
+      window.alert('Nie udało się zmienić blokady edycji faktury. Spróbuj ponownie.');
+      return;
+    }
+    render();
+    if (filter) openInvoicesKindModal(filter);
+    return;
   }
   if (action === 'delete-invoice') return void deleteInvoice(target.dataset.id);
   if (action === 'open-attachment') return void openAttachmentById(target.dataset.attachmentId);

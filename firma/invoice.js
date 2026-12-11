@@ -1,7 +1,14 @@
 import { formatCurrency, formatDate } from './logic.js';
 
+const invoiceFont = new URL('./fonts/arimo-400.ttf', import.meta.url).href;
+const invoiceBoldFont = new URL('./fonts/arimo-700.ttf', import.meta.url).href;
+const invoiceNumberFont = new URL('./fonts/jetbrains-bold.ttf', import.meta.url).href;
+const invoicePdfModule = new URL('./invoice-pdf.mjs?v=1', import.meta.url).href;
+const invoiceLogo = new URL('./logo-faktury.png', import.meta.url).href;
+let closeInvoicePreview;
+
 function escapeHtml(value) {
-  return String(value || '')
+  return String(value ?? '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -37,7 +44,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
         <tr>
           <td>${index + 1}</td>
           <td>${escapeHtml(item.description)}</td>
-          <td>${item.quantity}</td>
+          <td>${escapeHtml(item.quantity)}</td>
           <td>${formatCurrency(item.unitPrice)}</td>
           <td>zw.</td>
           <td>${formatCurrency(Number(item.quantity || 0) * Number(item.unitPrice || 0))}</td>
@@ -65,31 +72,46 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>${escapeHtml(invoice.number)} — ${escapeHtml(invoiceName)}</title>
+    <script type="module" src="${invoicePdfModule}"></script>
     <style>
-      @page { size: auto; margin: 0; }
+      @font-face {
+        font-family: Arimo;
+        src: url("${invoiceFont}") format("truetype");
+        font-weight: 400;
+      }
+      @font-face {
+        font-family: Arimo;
+        src: url("${invoiceBoldFont}") format("truetype");
+        font-weight: 700;
+      }
+      @font-face {
+        font-family: 'JetBrains Mono';
+        src: url("${invoiceNumberFont}") format("truetype");
+        font-weight: 700;
+      }
+      @page { size: A4 portrait; margin: 20mm 22mm 18mm; }
       :root { color-scheme: light; }
       * { box-sizing: border-box; }
       body {
         margin: 0;
         background: #dbe3ee;
         color: #101827;
-        font-family: Inter, Arial, sans-serif;
+        font-family: Arimo, Arial, sans-serif;
+        line-height: 1.15;
       }
 
       .page-stage {
         min-height: 100vh;
-        padding: 24px 0 40px;
+        padding: 24px 12px 40px;
       }
 
       .sheet {
         width: 210mm;
         min-height: 297mm;
-        margin: 0 auto;
         display: flex;
         flex-direction: column;
         padding: 20mm 22mm 18mm;
         background: white;
-        box-shadow: 0 30px 80px rgba(15, 23, 42, 0.12);
       }
       /* === HEADER === */
       .inv-header {
@@ -150,7 +172,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
       /* === PARTIES === */
       .parties {
         display: grid;
-        grid-template-columns: 1fr 1fr;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 24px;
         margin-bottom: 16px;
       }
@@ -162,6 +184,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
         border-radius: 12px;
         padding: 24px 20px;
         background: #f8fafc;
+        overflow-wrap: anywhere;
       }
       .party > strong {
         display: block;
@@ -212,7 +235,14 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
       table {
         width: 100%;
         border-collapse: collapse;
+        table-layout: fixed;
+        overflow-wrap: anywhere;
       }
+      .item-index { width: 6.55%; }
+      .item-quantity { width: 9.9%; }
+      .item-unit-price { width: 12.45%; }
+      .item-vat { width: 7.35%; }
+      .item-value { width: 14.05%; }
       thead th {
         padding: 10px 10px;
         border-bottom: 2px solid #dbe4ef;
@@ -221,6 +251,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
         letter-spacing: 0.08em;
         color: #64748b;
         text-align: center;
+        overflow-wrap: normal;
       }
       thead th:nth-child(2) {
         text-align: left;
@@ -271,7 +302,7 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
         padding-top: 16px;
         border-top: 2px solid #101827;
         font-size: 18px;
-        font-weight: 800;
+        font-weight: 700;
       }
       .total-row .total-label {
         text-transform: uppercase;
@@ -298,179 +329,44 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
         letter-spacing: -0.015em;
         color: #64748b;
         flex-shrink: 0;
-        white-space: nowrap;
+        overflow-wrap: anywhere;
         text-align: center;
         break-inside: avoid;
         page-break-inside: avoid;
       }
-      @media print {
-        @page { size: auto; margin: 0; }
-        html,
-        body {
-          width: 100%;
-          height: 100%;
-          min-height: 0;
-          max-height: none;
-          overflow: hidden;
+      @media screen {
+        .sheet-fit {
+          width: var(--preview-width, 210mm);
+          height: var(--preview-height, auto);
+          margin: 0 auto;
+          overflow: clip;
+          box-shadow: 0 30px 80px rgba(15, 23, 42, 0.12);
         }
-        body { background: white; }
-        .page-stage {
-          width: 100%;
-          height: 100%;
-          min-height: 0;
-          max-height: none;
-          padding: 0;
-          margin: 0;
-          overflow: hidden;
-        }
+        .sheet-fit + .sheet-fit { margin-top: 24px; }
         .sheet {
-          position: relative;
-          width: 100%;
-          min-height: 0;
-          height: 100%;
-          max-height: none;
-          margin: 0;
-          padding: 11mm 14mm 30mm;
-          box-shadow: none;
-          overflow: visible;
-          break-after: avoid;
-          page-break-after: avoid;
-          break-inside: avoid;
-          page-break-inside: avoid;
-        }
-        .inv-header {
-          margin-bottom: 8px;
-        }
-        .inv-header-left {
-          width: 118px;
-          height: 24px;
-          margin-left: -10px;
-          margin-top: -12px;
-        }
-        .inv-header-left img {
-          left: -23px;
-          top: -47px;
-          width: 240px;
-          max-width: none;
-          max-height: none;
-        }
-        .inv-header-center h1 { font-size: 12px; }
-        .inv-header-center .inv-number { font-size: 16px; }
-        .inv-header-right { font-size: 10px; }
-        .parties {
-          gap: 10px;
-          margin-bottom: 8px;
-        }
-        .party {
-          padding: 10px 12px;
-          border-radius: 8px;
-          font-size: 11px;
-          line-height: 1.28;
-        }
-        .party > strong {
-          font-size: 9px;
-          margin-bottom: 6px;
-        }
-        .party .party-name {
-          font-size: 12px;
-          margin-bottom: 5px;
-          padding-bottom: 5px;
-        }
-        .party .party-sep {
-          margin-top: 5px;
-          padding-top: 5px;
-        }
-        .party .party-detail {
-          font-size: 10px;
-        }
-        .items-box {
-          padding: 8px 10px;
-          margin-bottom: 6px;
-          border-radius: 8px;
-        }
-        thead th {
-          padding: 6px 6px;
-          font-size: 9px;
-        }
-        tbody td {
-          padding: 7px 6px;
-          font-size: 10px;
-        }
-        .total-row {
-          margin-top: 8px;
-          padding-top: 8px;
-          font-size: 14px;
-        }
-        .notes-block {
-          margin-top: 8px;
-          padding-top: 8px;
-          font-size: 10px;
-          line-height: 1.35;
-        }
-        .sheet-spacer { display: none; }
-        .page-bottom {
-          position: absolute;
-          left: 14mm;
-          right: 14mm;
-          bottom: 8mm;
-          flex-shrink: 0;
-          break-inside: avoid;
-          page-break-inside: avoid;
-        }
-        .signature-area {
-          margin-top: 0;
-          min-height: 16mm;
-          break-inside: avoid;
-          page-break-inside: avoid;
-        }
-        .footnote {
-          margin-top: 3mm;
-          padding-top: 2mm;
-          font-size: 7px;
-          line-height: 1.18;
-          letter-spacing: 0;
-          white-space: normal;
-          break-inside: avoid;
-          page-break-inside: avoid;
+          transform: scale(var(--preview-scale, 1));
+          transform-origin: top left;
         }
       }
-      @media (max-width: 800px) {
-        .page-stage { min-height: auto; padding: 0; }
+      @media print {
+        body { background: white; }
+        .page-stage { min-height: 0; padding: 0; }
         .sheet {
-          width: auto;
-          min-height: auto;
-          margin: 0;
-          padding: 24px;
+          width: 100%;
+          /* A4 po odjęciu marginesów, z zapasem na zaokrąglenia w druku. */
+          min-height: 258mm;
+          padding: 0;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
         }
-        .inv-header {
-          display: flex;
-          flex-direction: column;
-          gap: 16px;
-        }
-        .inv-header-left {
-          margin: 0;
-          align-self: center;
-        }
-        .inv-header-left img {
-          max-height: 120px;
-          max-width: 120px;
-        }
-        .inv-header-center { text-align: left; }
-        .inv-header-right { text-align: left; }
-        .parties { grid-template-columns: 1fr; }
-        .footnote {
-          margin-left: 0;
-          margin-right: 0;
-          font-size: 10px;
-          line-height: 1.5;
-          white-space: normal;
-          text-align: left;
-        }
+        .sheet-fit + .sheet-fit { break-before: page; }
+        tr, .party, .total-row, .page-bottom { break-inside: avoid; }
       }
     </style>
   </head>
   <body>
     <div class="page-stage">
+    <div class="sheet-fit">
     <section class="sheet">
       <!-- HEADER -->
       <div class="inv-header">
@@ -510,6 +406,14 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
       <!-- ITEMS -->
       <div class="items-box">
       <table>
+        <colgroup>
+          <col class="item-index">
+          <col>
+          <col class="item-quantity">
+          <col class="item-unit-price">
+          <col class="item-vat">
+          <col class="item-value">
+        </colgroup>
         <thead>
           <tr>
             <th>Lp.</th>
@@ -555,39 +459,214 @@ export function buildInvoiceHtml(invoice, firm, issuer, logoDataUri) {
       </div>
     </section>
     </div>
+    </div>
   </body>
   </html>`;
 }
 
-export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) {
-  // Absolutny URL do logo – iframe z srcdoc nie wspiera względnych ścieżek
-  const logoUrl = new URL('../logo_i-janicki.png', import.meta.url).href;
-  const html = buildInvoiceHtml(invoice, firm, issuer, logoUrl);
+function paginateInvoice(stage) {
+  const firstFrame = stage.firstElementChild;
+  const firstSheet = firstFrame.firstElementChild;
+  const view = stage.ownerDocument.defaultView;
+  const pageHeight = parseFloat(view.getComputedStyle(firstSheet).minHeight);
+  const fits = (sheet) => parseFloat(view.getComputedStyle(sheet).height) <= pageHeight + 0.1;
+  if (fits(firstSheet)) return [firstSheet];
 
-  // Usuń poprzedni overlay jeśli istnieje
-  const existing = document.getElementById('invoicePreviewOverlay');
-  if (existing) existing.remove();
+  const original = firstFrame.cloneNode(true);
+  const sheets = [firstSheet];
+  const firstItems = firstSheet.querySelector('.items-box');
+  const firstRows = firstItems.querySelector('tbody');
+  const rows = [...firstRows.rows];
+  const ending = [...firstSheet.querySelectorAll('.total-row, .notes-block, .sheet-spacer, .page-bottom')];
+  rows.forEach((row) => row.remove());
+  ending.forEach((element) => element.remove());
+
+  const addSheet = (withItems) => {
+    const frame = firstFrame.cloneNode(false);
+    const sheet = firstSheet.cloneNode(false);
+    sheet.append(firstSheet.querySelector('.inv-header').cloneNode(true));
+    if (withItems) {
+      const items = firstItems.cloneNode(false);
+      const table = firstItems.querySelector('table').cloneNode(false);
+      const originalTable = firstItems.querySelector('table');
+      table.append(
+        originalTable.querySelector('colgroup').cloneNode(true),
+        originalTable.tHead.cloneNode(true),
+        firstRows.cloneNode(false),
+      );
+      items.append(table);
+      sheet.append(items);
+    }
+    frame.append(sheet);
+    stage.append(frame);
+    sheets.push(sheet);
+    return sheet;
+  };
+
+  let sheet = firstSheet;
+  let body = firstRows;
+  for (const row of rows) {
+    body.append(row);
+    if (fits(sheet)) continue;
+    sheet = addSheet(true);
+    body = sheet.querySelector('tbody');
+    body.append(row);
+  }
+  if (!firstRows.rows.length) firstItems.remove();
+  sheet.append(...ending);
+  if (!fits(sheet)) addSheet(false).append(...ending);
+
+  // Pojedyncza pozycja lub uwaga wyższa od kartki wymaga podziału tekstu przez eksporter.
+  if (sheets.some((page) => !fits(page))) {
+    stage.replaceChildren(original);
+    return [original.firstElementChild];
+  }
+  return sheets;
+}
+
+async function prepareInvoiceFrame(iframe) {
+  const preview = iframe.contentDocument;
+  const stage = preview?.querySelector('.page-stage');
+  if (!stage) return null;
+  await preview.fonts.ready;
+  if (!iframe.isConnected) return null;
+  return { stage, sheets: paginateInvoice(stage) };
+}
+
+function downloadInvoicePdf(pdf, invoice, firm) {
+  const number = String(invoice.number ?? '').trim();
+  const shortNumber = number.replace(/^(\d+)\/i-JANICKI\/(\d{4})$/, '$1/$2');
+  const firmName = String(firm?.displayName ?? '').trim() || String(firm?.name ?? '').trim() || 'Firma';
+  const filename = invoice.kind === 'external' ? `Faktura ${number}` : `${shortNumber || 'Faktura'} — ${firmName}`;
+  const url = URL.createObjectURL(pdf);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${filename.replace(/[\\/:*?"<>|]+/g, '-')}.pdf`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+export async function exportInvoiceDirect({ invoice, firm, issuer, print = false }) {
+  const iframe = document.createElement('iframe');
+  iframe.title = 'Dokument faktury';
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.tabIndex = -1;
+  iframe.style.cssText = 'position:fixed;left:-10000px;top:0;width:230mm;height:297mm;border:0;';
+  try {
+    const loaded = new Promise((resolve) => iframe.addEventListener('load', resolve, { once: true }));
+    iframe.srcdoc = buildInvoiceHtml(invoice, firm, issuer, invoiceLogo);
+    document.body.appendChild(iframe);
+    await loaded;
+    if (!await prepareInvoiceFrame(iframe)) throw new Error('Nie udało się wczytać dokumentu faktury.');
+
+    if (print) {
+      const printWindow = iframe.contentWindow;
+      // Niektóre przeglądarki wracają z print(), zanim zamknie się okno drukowania.
+      let cleanupTimer;
+      printWindow.addEventListener('afterprint', () => {
+        clearTimeout(cleanupTimer);
+        iframe.remove();
+      }, { once: true });
+      printWindow.print();
+      if (iframe.isConnected) cleanupTimer = setTimeout(() => iframe.remove(), 300_000);
+      return;
+    }
+
+    const pdf = await iframe.contentWindow.createInvoicePdf();
+    downloadInvoicePdf(pdf, invoice, firm);
+  } catch (error) {
+    iframe.remove();
+    window.alert(print ? 'Nie udało się uruchomić drukowania faktury.' : 'Nie udało się przygotować PDF. Spróbuj ponownie.');
+    console.error('Nie udało się wyeksportować faktury.', error);
+  } finally {
+    if (!print) iframe.remove();
+  }
+}
+
+export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel, downloadOnLoad = false }) {
+  const html = buildInvoiceHtml(invoice, firm, issuer, invoiceLogo);
+
+  closeInvoicePreview?.();
 
   const overlay = document.createElement('div');
   overlay.id = 'invoicePreviewOverlay';
   overlay.style.cssText = 'position:fixed;inset:0;z-index:10000;background:#0f172a;display:flex;flex-direction:column;';
 
   const topBar = document.createElement('div');
-  topBar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;padding:10px 20px;background:#1e293b;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0;';
+  topBar.style.cssText = 'display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;padding:10px 20px;background:#1e293b;border-bottom:1px solid rgba(255,255,255,0.1);flex-shrink:0;';
   topBar.innerHTML = `
     <strong style="color:#fff;font-size:14px">Podgląd faktury · ${escapeHtml(invoice.number)}</strong>
-    <div style="display:flex;gap:8px">
+    <div style="display:flex;flex-wrap:wrap;gap:8px">
       <button class="preview-btn preview-btn-secondary" data-action="cancel">Anuluj</button>
-      <button class="preview-btn preview-btn-secondary" data-action="print">Drukuj</button>
+      <button class="preview-btn preview-btn-secondary" data-action="print" title="Otwórz PDF do drukowania" disabled>Drukuj</button>
+      <button class="preview-btn preview-btn-secondary" data-action="download" disabled>Pobierz PDF</button>
       <button class="preview-btn" data-action="save">Zapisz</button>
     </div>`;
 
   const iframe = document.createElement('iframe');
+  iframe.title = 'Faktura A4';
   iframe.style.cssText = 'flex:1;width:100%;border:0;background:#eef2f7;';
-  // Blob URL zamiast srcdoc – unikamy 'about:srcdoc' w wydruku
-  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
-  const blobUrl = URL.createObjectURL(blob);
-  iframe.src = blobUrl;
+  const pdfButtons = topBar.querySelectorAll('[data-action="print"], [data-action="download"]');
+  let resizeObserver;
+  let pdf;
+
+  const exportInvoice = async (print) => {
+    const printTab = print ? window.open('', '_blank') : null;
+    if (print && !printTab) {
+      window.alert('Przeglądarka zablokowała otwarcie faktury. Możesz pobrać PDF i wydrukować go z pliku.');
+      return;
+    }
+    if (printTab) printTab.opener = null;
+    pdfButtons.forEach((button) => { button.disabled = true; });
+    try {
+      pdf ??= await iframe.contentWindow.createInvoicePdf();
+      if (!overlay.isConnected) {
+        printTab?.close();
+        return;
+      }
+      if (printTab) {
+        // Przeglądarka drukuje gotowy dokument A4 ze swojego czytnika PDF.
+        const url = URL.createObjectURL(pdf);
+        printTab.location.replace(url);
+        setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      } else {
+        downloadInvoicePdf(pdf, invoice, firm);
+      }
+    } catch (error) {
+      printTab?.close();
+      if (overlay.isConnected) window.alert('Nie udało się przygotować PDF. Spróbuj ponownie.');
+      console.error('Nie udało się przygotować PDF faktury.', error);
+    } finally {
+      pdfButtons.forEach((button) => { button.disabled = false; });
+    }
+  };
+
+  iframe.addEventListener('load', async () => {
+    const layout = await prepareInvoiceFrame(iframe);
+    if (!layout) return;
+    const { stage, sheets } = layout;
+
+    const fitSheet = () => {
+      // Zmiana skali całej kartki zachowuje złamania wierszy i pozycje kolumn.
+      const { paddingLeft, paddingRight } = iframe.contentWindow.getComputedStyle(stage);
+      const availableWidth = stage.clientWidth - parseFloat(paddingLeft) - parseFloat(paddingRight);
+      for (const sheet of sheets) {
+        const { width, height } = iframe.contentWindow.getComputedStyle(sheet);
+        const sheetWidth = parseFloat(width);
+        const scale = Math.min(1, Math.max(1, availableWidth) / sheetWidth);
+        sheet.parentElement.style.setProperty('--preview-width', `${sheetWidth * scale}px`);
+        sheet.parentElement.style.setProperty('--preview-height', `${parseFloat(height) * scale}px`);
+        sheet.style.setProperty('--preview-scale', scale);
+      }
+    };
+    fitSheet();
+    resizeObserver = new ResizeObserver(fitSheet);
+    resizeObserver.observe(iframe);
+    pdfButtons.forEach((button) => { button.disabled = false; });
+    if (downloadOnLoad) void exportInvoice(false);
+  }, { once: true });
+
+  iframe.srcdoc = html;
 
   overlay.appendChild(topBar);
   overlay.appendChild(iframe);
@@ -606,12 +685,14 @@ export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) 
   window.addEventListener('beforeunload', beforeUnloadHandler);
 
   const close = () => {
+    resizeObserver?.disconnect();
     overlay.remove();
-    URL.revokeObjectURL(blobUrl);
     sessionStorage.removeItem('ijanicki_firma_previewInvoice');
     window.removeEventListener('beforeunload', beforeUnloadHandler);
     document.removeEventListener('keydown', escHandler);
+    closeInvoicePreview = undefined;
   };
+  closeInvoicePreview = close;
 
   // Delegacja kliknięć w overlay
   overlay.addEventListener('click', (e) => {
@@ -628,12 +709,7 @@ export function openInvoicePreview({ invoice, firm, issuer, onSave, onCancel }) 
         break;
       case 'print':
       case 'download':
-        try {
-          iframe.contentWindow.focus();
-          iframe.contentWindow.print();
-        } catch (_) {
-          window.print();
-        }
+        void exportInvoice(btn.dataset.action === 'print');
         break;
     }
   });

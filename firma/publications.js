@@ -1,7 +1,7 @@
 import {
   closeModal, escapeHtml, firmDisplayName, icon, labeledInput, loadPanelState,
   modalActions, openModal, setModalRoot, updateTopbar,
-} from './core.js?v=57';
+} from './core.js?v=59';
 import { logout } from './auth.js?v=20';
 import { formatDate, uid } from './logic.js?v=27';
 import { isPostDate, postTodayKey } from './post-schedule.mjs';

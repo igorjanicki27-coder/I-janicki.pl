@@ -280,6 +280,8 @@ function normalizeFirm(firm) {
       saleDate: invoice.saleDate || null,
       dueDate: invoice.dueDate || null,
       status: invoice.status || 'issued',
+      ...((invoice.kind || 'own') === 'own' && typeof invoice.editLock?.updatedAt === 'string'
+        ? { editLock: { locked: invoice.editLock.locked === true, updatedAt: invoice.editLock.updatedAt } } : {}),
       paidBy: invoice.paidBy || null,
       ...(invoice.paymentMode ? { paymentMode: invoice.paymentMode } : {}),
       vatMode: invoice.vatMode || 'zw',
@@ -429,6 +431,16 @@ function mergePostBackups(preferredFirm, fallbackFirm) {
   };
 }
 
+function mergeInvoiceEditLocks(preferredFirm, fallbackFirm) {
+  const savedInvoices = new Map((fallbackFirm?.invoices || []).map((invoice) => [invoice.id, invoice]));
+  for (const invoice of preferredFirm.invoices) {
+    const savedLock = savedInvoices.get(invoice.id)?.editLock;
+    if (invoice.kind === 'own' && savedLock?.updatedAt > (invoice.editLock?.updatedAt || '')) {
+      invoice.editLock = savedLock;
+    }
+  }
+}
+
 /**
  * Zapisuje stan natychmiast do localStorage,
  * a synchronizację z Firestore kolejkuje w tle (z retry).
@@ -438,6 +450,8 @@ export function saveState(state) {
     ...state,
     updatedAt: currentIso(),
   });
+  const savedFirms = new Map(loadState().firms.map((firm) => [firm.id, firm]));
+  for (const firm of normalized.firms) mergeInvoiceEditLocks(firm, savedFirms.get(firm.id));
   const serializable = stripPostCollections(normalized);
   localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
   // Kolejkuj synchronizację z Firestore (z debounce i retry)
@@ -520,6 +534,7 @@ export async function syncFromCloud() {
         const localTime = localFirm.updatedAt || '';
         const preferred = cloudTime > localTime ? cloudFirm : localFirm;
         const fallback = cloudTime > localTime ? localFirm : cloudFirm;
+        mergeInvoiceEditLocks(preferred, fallback);
         mergedFirms.push(mergePostBackups(preferred, fallback));
       }
     }
