@@ -16,8 +16,8 @@ import {
   setSyncFirm,
   flushSync,
   syncFromCloud,
-} from './storage.js?v=43';
-import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, clientPath, readPanelRoute } from './routes.mjs?v=4';
+} from './storage.js?v=44';
+import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, GOOGLE_PROFILES_PATH, clientPath, readPanelRoute } from './routes.mjs?v=5';
 import { receivables } from './receivables.mjs?v=2';
 
 // --- Icons ---
@@ -381,13 +381,14 @@ export function updateTopbar(state, activeTab) {
     const sections = [
       ['firms', 'Panel główny', PANEL_HOME_PATH],
       ['publications', 'Publikacje', PUBLICATIONS_PATH],
+      ['google-profiles', 'Wizytówki Google', GOOGLE_PROFILES_PATH],
       ['my-invoices', 'Moje faktury', OWN_INVOICES_PATH],
     ];
     container.innerHTML = `
       <div class="topbar-global-compact">
         <div class="topbar-title">
           <strong>Firma</strong>
-          <span>${state.firms.length} ${state.firms.length === 1 ? 'klient' : 'klientów'}</span>
+          ${activeTab === 'google-profiles' ? '' : `<span>${state.firms.length} ${state.firms.length === 1 ? 'klient' : 'klientów'}</span>`}
         </div>
         <div class="tab-row">
           ${sections.map(([section, label, href]) => `
@@ -395,9 +396,9 @@ export function updateTopbar(state, activeTab) {
           `).join('')}
         </div>
         ${showClients || activeTab === 'my-invoices' ? `<button class="primary-button compact-button" type="button" data-action="add-firm">${icon('plus')}Dodaj firmę</button>` : ''}
-        ${activeTab !== 'my-invoices' ? `<button class="icon-button" type="button" data-action="logout" aria-label="Wyloguj się" title="Wyloguj się">
+        <button class="icon-button" type="button" data-action="logout" aria-label="Wyloguj się" title="Wyloguj się">
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 17v3H4V4h6v3m-2 5h12m-4-4 4 4-4 4" /></svg>
-        </button>` : ''}
+        </button>
       </div>
     `;
     return;
@@ -539,6 +540,7 @@ export function setPanelTitle(activeTab, firm) {
     budget: 'Finanse',
     operations: 'Operacje',
     publications: 'Publikacje',
+    'google-profiles': 'Wizytówki Google',
     invoices: 'Faktury',
     compensation: 'Wynagrodzenia',
   };

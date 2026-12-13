@@ -16,6 +16,10 @@ const projectId = 'demo-i-janicki'
 const owner = { uid: 'owner-1', email: 'client@example.com' }
 const stranger = { uid: 'owner-2', email: 'other@example.com' }
 const master = { uid: 'master-1', email: 'kontakt@i-janicki.pl' }
+const passwordSession = { sign_in_provider: 'password', identities: {} }
+const firmaAdmin = { email: master.email, email_verified: true, firebase: passwordSession }
+const extraFirmaAdminUid = 'sFc2S47Nm7MWomL1NWym84fBLIf1'
+const extraFirmaAdmin = { ...firmaAdmin, email: 'firma-admin@example.com' }
 const deviceId = 'CLIENT-PC-ABC123'
 let environment
 
@@ -67,33 +71,73 @@ after(async () => {
   await environment.cleanup()
 })
 
-test('harmonogramy publikacji można odczytać i aktualizować tylko w sesji administratora', async () => {
-  const index = ['firmy_publications', 'index']
-  const admins = environment.authenticatedContext('publications-admin').firestore()
-  const clients = environment.authenticatedContext('publication-client').firestore()
-  const anonymous = environment.unauthenticatedContext().firestore()
+test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowanego hasłem', async () => {
+  const state = ['firmy_settings', 'state']
+  const firm = ['firmy_clients', 'company']
+  const attachment = ['attachments', 'invoice-pdf']
+  const oldSession = ['firmy_sessions', 'previous-admin']
+  const oldSettings = ['firmy_settings', 'auth']
   await environment.withSecurityRulesDisabled(async (context) => {
     const db = context.firestore()
     await Promise.all([
-      setDoc(doc(db, 'firmy_pins', '123456'), { isActive: true, role: 'admin' }),
-      setDoc(doc(db, 'firmy_pins', '654321'), { isActive: true, role: 'client', clientId: 'company' }),
-      setDoc(doc(db, 'firmy_sessions', 'publications-admin'), { pin: '123456' }),
-      setDoc(doc(db, 'firmy_sessions', 'publication-client'), { pin: '654321' }),
+      setDoc(doc(db, ...state), { state: '{}' }),
+      setDoc(doc(db, ...firm), { name: 'Firma' }),
+      setDoc(doc(db, ...attachment), { id: 'invoice-pdf' }),
+      setDoc(doc(db, ...oldSession), { role: 'admin' }),
+      setDoc(doc(db, ...oldSettings), { pinHash: 'old-hash' }),
     ])
   })
 
-  await assertSucceeds(getDoc(doc(admins, ...index)))
-  const batch = writeBatch(admins)
-  batch.set(doc(admins, ...index), { companies: [{ firmId: 'company', slug: 'firma' }] })
-  batch.set(doc(admins, ...index, 'companies', 'company'), { tabs: [] })
-  await assertSucceeds(batch.commit())
-  await assertSucceeds(getDocs(collection(admins, ...index, 'companies')))
-  await assertSucceeds(updateDoc(doc(admins, ...index, 'companies', 'company'), { tabs: [{ id: 'tab', entries: [] }] }))
+  const admin = environment.authenticatedContext(master.uid, firmaAdmin).firestore()
+  await assertSucceeds(getDoc(doc(admin, ...state)))
+  await assertSucceeds(updateDoc(doc(admin, ...state), { state: '{"firms":[]}' }))
+  await assertSucceeds(getDoc(doc(admin, ...firm)))
+  await assertSucceeds(getDoc(doc(admin, ...attachment)))
+  await assertFails(getDoc(doc(admin, ...oldSettings)))
+  await assertFails(getDoc(doc(admin, ...oldSession)))
 
-  await assertFails(getDoc(doc(clients, ...index)))
-  await assertFails(getDoc(doc(clients, ...index, 'companies', 'company')))
-  await assertFails(getDocs(collection(clients, ...index, 'companies')))
-  await assertFails(updateDoc(doc(clients, ...index, 'companies', 'company'), { tabs: [] }))
+  const extraAdmin = environment.authenticatedContext(extraFirmaAdminUid, extraFirmaAdmin).firestore()
+  await assertSucceeds(getDoc(doc(extraAdmin, ...state)))
+  await assertSucceeds(updateDoc(doc(extraAdmin, ...state), { state: '{"firms":[]}' }))
+
+  const denied = [
+    environment.unauthenticatedContext(),
+    environment.authenticatedContext('previous-admin', { firebase: { sign_in_provider: 'anonymous', identities: {} } }),
+    environment.authenticatedContext(stranger.uid, { ...firmaAdmin, email: stranger.email }),
+    environment.authenticatedContext(master.uid, { ...firmaAdmin, email_verified: false }),
+    environment.authenticatedContext(master.uid, { ...firmaAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
+    environment.authenticatedContext(stranger.uid, extraFirmaAdmin),
+    environment.authenticatedContext(extraFirmaAdminUid, { ...extraFirmaAdmin, email_verified: false }),
+    environment.authenticatedContext(extraFirmaAdminUid, { ...extraFirmaAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
+  ]
+  for (const context of denied) {
+    const db = context.firestore()
+    await assertFails(getDoc(doc(db, ...state)))
+    await assertFails(updateDoc(doc(db, ...state), { state: '{}' }))
+    await assertFails(getDoc(doc(db, ...firm)))
+    await assertFails(getDoc(doc(db, ...attachment)))
+    await assertFails(setDoc(doc(db, 'firmy_sessions', 'previous-admin'), { role: 'admin' }))
+  }
+})
+
+test('harmonogramy publikacji można odczytać i aktualizować tylko w sesji administratora', async () => {
+  const index = ['firmy_publications', 'index']
+  const admin = environment.authenticatedContext(master.uid, firmaAdmin).firestore()
+  const client = environment.authenticatedContext(owner.uid, { ...firmaAdmin, email: owner.email }).firestore()
+  const anonymous = environment.unauthenticatedContext().firestore()
+
+  await assertSucceeds(getDoc(doc(admin, ...index)))
+  const batch = writeBatch(admin)
+  batch.set(doc(admin, ...index), { companies: [{ firmId: 'company', slug: 'firma' }] })
+  batch.set(doc(admin, ...index, 'companies', 'company'), { tabs: [] })
+  await assertSucceeds(batch.commit())
+  await assertSucceeds(getDocs(collection(admin, ...index, 'companies')))
+  await assertSucceeds(updateDoc(doc(admin, ...index, 'companies', 'company'), { tabs: [{ id: 'tab', entries: [] }] }))
+
+  await assertFails(getDoc(doc(client, ...index)))
+  await assertFails(getDoc(doc(client, ...index, 'companies', 'company')))
+  await assertFails(getDocs(collection(client, ...index, 'companies')))
+  await assertFails(updateDoc(doc(client, ...index, 'companies', 'company'), { tabs: [] }))
   await assertFails(getDoc(doc(anonymous, ...index)))
 })
 

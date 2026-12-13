@@ -17,10 +17,10 @@ import {
   labeledInput,
   modalActions,
   openModal,
-} from './core.js?v=60';
+} from './core.js?v=62';
 import { openInvoicePreview } from './invoice.js?v=31';
 import { getInvoiceNumberingState, nextInvoiceNumber } from './invoice-numbering.mjs?v=1';
-import { loadState } from './storage.js?v=43';
+import { loadState } from './storage.js?v=44';
 
 export function getInvoiceMonthOptions(firm, ...includedMonths) {
   const firmMonths = firm ? getOrderedMonths(firm) : [];

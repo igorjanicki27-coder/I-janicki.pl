@@ -5,11 +5,9 @@ import { postTodayKey as warsawTodayKey } from '../firma/post-schedule.mjs';
 import { getPostReminderDigest } from './firma-post-reminders.mjs';
 import { requestJson } from './firma-reminder-request.mjs';
 
-const FIREBASE_API_KEY = (process.env.FIREBASE_API_KEY || 'AIzaSyDnBGZh-HSHx2gqFm78S7p86coHk25u0xc').trim();
 const FIREBASE_PROJECT_ID = (process.env.FIREBASE_PROJECT_ID || 'i-janicki').trim();
 const FIREBASE_SERVICE_ACCOUNT_JSON = process.env.FIREBASE_SERVICE_ACCOUNT_JSON || '';
 const FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 = process.env.FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 || '';
-const IS_GITHUB_ACTIONS = process.env.GITHUB_ACTIONS === 'true';
 const WEB3FORMS_ACCESS_KEY = (process.env.WEB3FORMS_ACCESS_KEY || '').trim().replace(/^['"]|['"]$/g, '');
 const REMINDER_EMAIL = (process.env.POST_REMINDER_EMAIL || 'kontakt@i-janicki.pl').trim();
 const SMTP_HOST = (process.env.SMTP_HOST || '').trim();
@@ -107,7 +105,9 @@ async function getServiceAccountToken() {
     || (FIREBASE_SERVICE_ACCOUNT_JSON_BASE64.trim()
       ? Buffer.from(FIREBASE_SERVICE_ACCOUNT_JSON_BASE64.trim(), 'base64').toString('utf8')
       : '');
-  if (!rawServiceAccount) return null;
+  if (!rawServiceAccount) {
+    throw new Error('Set FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 to read Firma reminders from Firestore.');
+  }
   try {
     const { createSign } = await import('node:crypto');
     const serviceAccount = JSON.parse(rawServiceAccount);
@@ -142,44 +142,10 @@ async function getServiceAccountToken() {
         assertion,
       }).toString(),
     });
-    return {
-      idToken: token.access_token,
-      mode: 'service-account',
-    };
+    return token.access_token;
   } catch (error) {
     throw new Error(`Firebase service-account authentication failed: ${error.message}`);
   }
-}
-
-async function signInAnonymously() {
-  return requestJson(`https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=${FIREBASE_API_KEY}`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ returnSecureToken: true }),
-  });
-}
-
-async function ensureFirmyAdminSession(auth) {
-  const now = new Date().toISOString();
-  const sessionUrl = `https://firestore.googleapis.com/v1/projects/${FIREBASE_PROJECT_ID}/databases/(default)/documents/firmy_sessions/${auth.localId}`;
-  await requestJson(sessionUrl, {
-    method: 'PATCH',
-    headers: {
-      Authorization: `Bearer ${auth.idToken}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      fields: {
-        uid: { stringValue: auth.localId },
-        pin: { stringValue: '151100' },
-        role: { stringValue: 'admin' },
-        clientId: { stringValue: '' },
-        clientSlug: { stringValue: '' },
-        lastLoginAt: { timestampValue: now },
-        updatedAt: { timestampValue: now },
-      },
-    }),
-  });
 }
 
 async function loadState(idToken) {
@@ -489,26 +455,11 @@ async function markFirmRemindersSent(idToken, firm, reminders) {
 }
 
 async function main() {
-  const serviceAccountAuth = await getServiceAccountToken();
-  if (!serviceAccountAuth && IS_GITHUB_ACTIONS) {
-    throw new Error([
-      'GitHub Actions requires Firebase service-account auth for Firestore post reminders.',
-      'Add repository secret FIREBASE_SERVICE_ACCOUNT_JSON with the full service account JSON,',
-      'or FIREBASE_SERVICE_ACCOUNT_JSON_BASE64 with the base64-encoded JSON.',
-      'Publication schedules require admin access to Firestore.',
-    ].join(' '));
-  }
-
-  const auth = serviceAccountAuth || await signInAnonymously();
-  if (auth.mode !== 'service-account') {
-    await ensureFirmyAdminSession(auth);
-    console.warn('Using anonymous Firebase auth fallback. Prefer FIREBASE_SERVICE_ACCOUNT_JSON for GitHub Actions.');
-  }
-
-  const state = await loadState(auth.idToken);
+  const accessToken = await getServiceAccountToken();
+  const state = await loadState(accessToken);
   const [firms, publications] = await Promise.all([
-    Promise.all((state.firms || []).map((firm) => loadFirmReminderKeys(auth.idToken, firm))),
-    listDocs(auth.idToken, 'firmy_publications/index/companies'),
+    Promise.all((state.firms || []).map((firm) => loadFirmReminderKeys(accessToken, firm))),
+    listDocs(accessToken, 'firmy_publications/index/companies'),
   ]);
   const tabsByFirm = new Map(publications.map(({ id, tabs }) => [id, tabs]));
   const publicationFirms = firms.filter(({ id }) => tabsByFirm.get(id)?.length)
@@ -550,7 +501,7 @@ async function main() {
   const sentByFirm = Map.groupBy(sent, (item) => item.firmId);
   for (const firm of firms) {
     const reminders = sentByFirm.get(firm.id);
-    if (reminders) await markFirmRemindersSent(auth.idToken, firm, reminders);
+    if (reminders) await markFirmRemindersSent(accessToken, firm, reminders);
   }
 }
 

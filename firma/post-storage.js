@@ -7,8 +7,8 @@ import {
   getDoc,
   deleteDoc,
   writeBatch,
-  ensureFirmyAdminSession,
-} from './firebase.js?v=20';
+  requirePanelUser,
+} from './firebase.js?v=21';
 import { normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { filterDeletedPostCollections, mergeDeletedPostTabs, mergePostRecords } from './post-state.mjs?v=2';
 
@@ -68,7 +68,7 @@ function normalizePost(post, now = currentIso()) {
 }
 
 async function ensureFirmPostDoc(firm) {
-  await ensureFirmyAdminSession();
+  await requirePanelUser();
   const now = currentIso();
   await setDoc(doc(db, 'firmy_clients', firm.id), {
     id: firm.id,
@@ -103,7 +103,7 @@ async function loadCollection(pathSegments, requireCurrent = false) {
 }
 
 export async function loadFirmPostCollections(firm, { readOnly = false } = {}) {
-  await ensureFirmyAdminSession();
+  await requirePanelUser();
 
   let tabs;
   let posts;
@@ -227,6 +227,6 @@ export function savePosts(firm, posts) {
 }
 
 export async function deletePost(firm, postId) {
-  await ensureFirmyAdminSession();
+  await requirePanelUser();
   await deleteDoc(doc(db, 'firmy_clients', firm.id, 'posts', postId));
 }

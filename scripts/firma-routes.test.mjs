@@ -5,6 +5,7 @@ import {
   LOGIN_PATH,
   OWN_INVOICES_PATH,
   PUBLICATIONS_PATH,
+  GOOGLE_PROFILES_PATH,
   clientPath,
   legacyPanelDestination,
   loginDestination,
@@ -70,4 +71,11 @@ test('publication company links have a named path and survive the login redirect
   assert.equal(readPanelRoute(panelUrl(PUBLICATIONS_PATH)).section, 'publications');
   assert.equal(publicationSlugFromPath(PUBLICATIONS_PATH + 'nested/page'), null);
   assert.equal(readPanelRoute(panelUrl(clientPath('klient-1') + '&zakladka=posty')).section, 'budget');
+});
+
+test('the Google profiles tab has a canonical address and survives the login redirect', () => {
+  const expected = { path: GOOGLE_PROFILES_PATH, firmId: null, section: 'google-profiles' };
+  assert.deepEqual(readPanelRoute(panelUrl(GOOGLE_PROFILES_PATH.slice(0, -1))), expected);
+  assert.deepEqual(readPanelRoute(panelUrl(GOOGLE_PROFILES_PATH + 'index.html')), expected);
+  assert.equal(loginDestination(panelUrl(loginPath(GOOGLE_PROFILES_PATH))), GOOGLE_PROFILES_PATH);
 });

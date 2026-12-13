@@ -1,6 +1,6 @@
 import { runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { collection, db, doc, getDoc, getDocs, ensureFirmyAdminSession } from './firebase.js?v=20';
-import { loadFirmPostCollections } from './post-storage.js?v=14';
+import { collection, db, doc, getDoc, getDocs, requirePanelUser } from './firebase.js?v=21';
+import { loadFirmPostCollections } from './post-storage.js?v=15';
 import { migratePublicationTabs } from './publication-schedule.mjs';
 import { publicationSlug } from './routes.mjs?v=4';
 
@@ -9,7 +9,7 @@ const companyRef = (firmId) => doc(db, 'firmy_publications', 'index', 'companies
 const companiesRef = collection(db, 'firmy_publications', 'index', 'companies');
 
 export async function loadPublicationCompanies() {
-  await ensureFirmyAdminSession();
+  await requirePanelUser();
   return (await getDoc(indexRef)).data()?.companies || [];
 }
 

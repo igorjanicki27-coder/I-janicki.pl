@@ -1,13 +1,13 @@
+import { getPanelUser } from './auth.js?v=21';
 import {
   closeModal, escapeHtml, firmDisplayName, icon, labeledInput, loadPanelState,
   modalActions, openModal, setModalRoot, updateTopbar,
-} from './core.js?v=59';
-import { logout } from './auth.js?v=20';
+} from './core.js?v=62';
 import { formatDate, uid } from './logic.js?v=27';
 import { isPostDate, postTodayKey } from './post-schedule.mjs';
 import { PUBLICATION_FREQUENCIES, hasOverduePublications, publicationEntriesForYear, setPublicationDone } from './publication-schedule.mjs?v=2';
-import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=2';
-import { LOGIN_PATH, PUBLICATIONS_PATH, publicationPath, readPanelRoute } from './routes.mjs?v=4';
+import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=3';
+import { PUBLICATIONS_PATH, publicationPath, readPanelRoute } from './routes.mjs?v=4';
 
 const root = document.getElementById('app');
 const modalRoot = document.getElementById('modalRoot');
@@ -309,11 +309,6 @@ async function load() {
 document.body.addEventListener('click', (event) => {
   const button = event.target.closest('button[data-action]');
   const action = button?.dataset.action;
-  if (action === 'logout') {
-    logout();
-    window.location.replace(LOGIN_PATH);
-    return;
-  }
   if (saving) return;
   if (action === 'close-modal') closeModal();
   if (action === 'publication-company-add') openAddCompany();
@@ -354,8 +349,8 @@ document.body.addEventListener('keydown', (event) => {
   if (event.key === 'Escape' && !saving) closeModal();
 });
 
-window.addEventListener('pageshow', (event) => {
-  if (event.persisted && !publicationSlug && sessionStorage.getItem('ijanicki_firma_loggedIn') === 'true') void load();
+window.addEventListener('pageshow', async (event) => {
+  if (event.persisted && !publicationSlug && await getPanelUser().catch(() => null)) void load();
 });
 
 void load();

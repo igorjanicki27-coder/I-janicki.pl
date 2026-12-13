@@ -3,6 +3,7 @@ export const PANEL_HOME_PATH = '/firma/';
 export const CLIENT_PATH = '/firma/klienci/klient/';
 export const OWN_INVOICES_PATH = '/firma/moje-faktury/';
 export const PUBLICATIONS_PATH = '/firma/publikacje/';
+export const GOOGLE_PROFILES_PATH = '/firma/wizytowki-google/';
 const publicationSlugPattern = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
 const sectionSlugs = new Map([
@@ -43,6 +44,9 @@ export function readPanelRoute(url) {
   }
   if (pathname === PUBLICATIONS_PATH || pathname === '/firma/publikacje') {
     return { path: PUBLICATIONS_PATH, firmId: null, section: 'publications' };
+  }
+  if (pathname === GOOGLE_PROFILES_PATH || pathname === '/firma/wizytowki-google') {
+    return { path: GOOGLE_PROFILES_PATH, firmId: null, section: 'google-profiles' };
   }
   const firmId = url.searchParams.get('id');
   if (pathname === CLIENT_PATH && firmId) {

@@ -29,7 +29,7 @@ async function fixture() {
     db: {},
     doc: (_db, ...parts) => parts.join('/'),
     collection: (_db, ...parts) => parts.join('/'),
-    ensureFirmyAdminSession: async () => {},
+    requirePanelUser: async () => {},
     getSetting: async () => cloudState,
     setSetting: async (_path, value) => { cloudState = plain(value); },
     getDoc: async (path) => {

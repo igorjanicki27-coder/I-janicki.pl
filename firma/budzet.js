@@ -1,7 +1,7 @@
 import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs?v=2';
 import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit, isPreviousSettlement } from './receivables.mjs?v=2';
 import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs?v=2';
-import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=74';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=76';
 import {
   formatCurrency,
   formatDate,
@@ -14,7 +14,7 @@ import {
 import {
   flushSync,
   loadState,
-} from './storage.js?v=43';
+} from './storage.js?v=44';
 import {
   icon,
   escapeHtml,
@@ -34,7 +34,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=60';
+} from './core.js?v=62';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
   compensationAmountCents,
@@ -55,8 +55,7 @@ import {
   hasBudgetPlan,
   removeBudgetPlan,
 } from './budget-schedule.mjs?v=2';
-import { LOGIN_PATH, PANEL_HOME_PATH } from './routes.mjs?v=4';
-import { logout } from './auth.js?v=20';
+import { PANEL_HOME_PATH } from './routes.mjs?v=4';
 
 // --- State ---
 let state = await loadPanelState();
@@ -1141,10 +1140,6 @@ async function handleClick(event) {
     return openBudgetModal(firm, { year, create: true });
   }
   if (action === 'compensation-year-amount') return openYearAmount(firm, target.dataset.year);
-  if (action === 'logout') {
-    logout();
-    return window.location.replace(LOGIN_PATH);
-  }
   if (action === 'close-modal') {
     if (financeList && !archive && firm) return renderFinanceList(firm);
     const previousList = financeList;

@@ -22,7 +22,7 @@
       href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;700&family=Orbitron:wght@600;700&display=swap"
     />
   </noscript>
-  <link rel="stylesheet" href="/firma/styles.css?v=46" />
+  <link rel="stylesheet" href="/firma/styles.css?v=73" />
 </head>
 <body>
   <div class="page-shell">
@@ -48,156 +48,27 @@
           </div>
         </div>
 
-        <form id="loginForm" class="login-form">
-          <label class="login-label" for="pinInput">Wprowadź PIN</label>
-          <div class="pin-input-wrap">
-            <input
-              type="password"
-              id="pinInput"
-              class="pin-input"
-              inputmode="numeric"
-              pattern="[0-9]*"
-              maxlength="6"
-              placeholder="····"
-              autocomplete="off"
-              autofocus
-            />
-          </div>
-          <button type="submit" class="login-button">
-            Zaloguj się
-            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;">
+        <form id="loginForm" class="login-form" method="post">
+          <label class="login-label">
+            Adres e-mail
+            <input class="login-input" type="email" name="email" autocomplete="username" autocapitalize="none" spellcheck="false" required />
+          </label>
+          <label class="login-label">
+            Hasło
+            <input class="login-input" type="password" name="password" autocomplete="current-password" required />
+          </label>
+          <button type="submit" class="login-button" disabled>
+            <span>Zaloguj się</span>
+            <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" width="18" height="18">
               <path d="M5 12h14M12 5l7 7-7 7" />
             </svg>
           </button>
+          <p class="login-error" id="loginError" role="alert" hidden></p>
         </form>
-
-        <p class="login-hint" id="loginHint">Wprowadź PIN, aby się zalogować.</p>
-        <div class="login-error" id="loginError" style="display:none;"></div>
       </div>
     </main>
   </div>
 
-  <script type="module">
-    import { verifyPin, isLoggedIn, logout, isLockedOut, lockRemainingSeconds } from '/firma/auth.js?v=20';
-    import { loginDestination } from '/firma/routes.mjs?v=4';
-
-    const destination = loginDestination(new URL(window.location.href));
-    const form = document.getElementById('loginForm');
-    const input = document.getElementById('pinInput');
-    const hint = document.getElementById('loginHint');
-    const errorEl = document.getElementById('loginError');
-    const submitBtn = form.querySelector('button[type="submit"]');
-
-    function showError(msg) {
-      errorEl.textContent = msg;
-      errorEl.style.display = 'block';
-    }
-
-    function hideError() {
-      errorEl.style.display = 'none';
-    }
-
-    function setLoading(loading) {
-      submitBtn.disabled = loading;
-      input.disabled = loading;
-      submitBtn.textContent = loading ? 'Sprawdzanie…' : 'Zaloguj się';
-      if (!loading) {
-        // przywróć ikonę strzałki
-        submitBtn.innerHTML = `Zaloguj się
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;">
-            <path d="M5 12h14M12 5l7 7-7 7" />
-          </svg>`;
-      }
-    }
-
-    // Sprawdź blokadę przy ładowaniu
-    if (isLockedOut()) {
-      const sec = lockRemainingSeconds();
-      const min = Math.ceil(sec / 60);
-      form.style.display = 'none';
-      showError(`⛔ Konto tymczasowo zablokowane. Spróbuj ponownie za ${min} min.`);
-    }
-
-    form.addEventListener('submit', async (event) => {
-      event.preventDefault();
-      hideError();
-
-      const pin = input.value.trim();
-
-      if (!pin || pin.length < 4) {
-        input.classList.add('pin-error');
-        showError('PIN musi mieć minimum 4 cyfry.');
-        setTimeout(() => {
-          input.classList.remove('pin-error');
-        }, 1500);
-        return;
-      }
-
-      setLoading(true);
-
-      try {
-        const result = await verifyPin(pin);
-
-        if (result.success) {
-          sessionStorage.removeItem('ijanicki_firma_activeFirm');
-          sessionStorage.removeItem('ijanicki_firma_activeMonth');
-          window.location.replace(destination);
-          return;
-        }
-
-        // Błędny PIN lub blokada
-        showError(result.error);
-        input.classList.add('pin-error');
-        input.value = '';
-        input.focus();
-        setTimeout(() => input.classList.remove('pin-error'), 1500);
-
-        // Jeśli konto właśnie zostało zablokowane – ukryj formularz
-        if (isLockedOut()) {
-          form.style.display = 'none';
-          hint.style.display = 'none';
-        }
-      } catch (err) {
-        console.error(err);
-        showError('Wystąpił błąd. Spróbuj ponownie później.');
-      } finally {
-        setLoading(false);
-      }
-    });
-
-    // Jeśli już zalogowany — pokaż panel zamiast logowania
-    if (isLoggedIn()) {
-      form.style.display = 'none';
-      hint.style.display = 'none';
-      errorEl.style.display = 'none';
-
-      const loggedInBox = document.createElement('div');
-      loggedInBox.className = 'logged-in-box';
-      loggedInBox.innerHTML = `
-        <p style="margin:0 0 16px;color:#94a3b8;font-size:15px;">Jesteś zalogowany</p>
-        <button class="login-button" id="gotoFirmsBtn">
-          Przejdź do panelu głównego
-          <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="width:18px;height:18px;">
-            <path d="M5 12h14M12 5l7 7-7 7" />
-          </svg>
-        </button>
-        <button class="logout-button" id="logoutBtn" style="margin-top:12px;background:none;border:1px solid #334155;color:#94a3b8;padding:8px 20px;border-radius:8px;cursor:pointer;font-size:14px;">
-          Wyloguj się
-        </button>
-      `;
-      document.querySelector('.login-card').appendChild(loggedInBox);
-
-      document.getElementById('gotoFirmsBtn').addEventListener('click', () => {
-        sessionStorage.removeItem('ijanicki_firma_activeFirm');
-        sessionStorage.removeItem('ijanicki_firma_activeMonth');
-        window.location.assign(destination);
-      });
-
-      document.getElementById('logoutBtn').addEventListener('click', () => {
-        logout();
-        window.location.reload();
-      });
-    }
-  </script>
+  <script type="module" src="/firma/login.js?v=1"></script>
 </body>
 </html>

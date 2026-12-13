@@ -1,16 +1,8 @@
-/**
- * firebase.js – Firebase + Anonymous Auth dla /firma
- * 
- * Używa anonimowego logowania (signInAnonymously) żeby spełnić
- * reguły Firestore (isAuthenticated). Nie przechowuje żadnych
- * danych użytkownika po stronie Firebase – sama autoryzacja PIN.
- */
-
 import { initializeApp, getApps } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js';
 import {
-  getAuth,
-  signInAnonymously,
-  onAuthStateChanged
+  browserSessionPersistence,
+  getIdTokenResult,
+  initializeAuth
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
 import {
   initializeFirestore,
@@ -36,8 +28,8 @@ const firebaseConfig = {
 };
 
 /* ── Singleton ───────────────────────────────────────────────── */
-const app = getApps()[0] ?? initializeApp(firebaseConfig);
-const auth = getAuth(app);
+const app = getApps().find(({ name }) => name === 'firma') ?? initializeApp(firebaseConfig, 'firma');
+const auth = initializeAuth(app, { persistence: browserSessionPersistence });
 const db = (() => {
   try {
     return initializeFirestore(app, {
@@ -52,21 +44,27 @@ const db = (() => {
 
 /* ── Auth helpers ──────────────────────────────────────────── */
 
-/** Zwraca Promise rozwiązywany gdy anonimowy użytkownik jest gotowy. */
-export function ensureAuth() {
-  return new Promise((resolve, reject) => {
-    // już zalogowany?
-    if (auth.currentUser) return resolve(auth.currentUser);
+const adminEmail = 'kontakt@i-janicki.pl';
+const allowedAdminUids = new Set(['sFc2S47Nm7MWomL1NWym84fBLIf1']);
 
-    const unsubscribe = onAuthStateChanged(auth, (user) => {
-      unsubscribe();
-      if (user) return resolve(user);
-      // nie ma usera → zaloguj anonimowo
-      signInAnonymously(auth)
-        .then((cred) => resolve(cred.user))
-        .catch(reject);
-    });
-  });
+export async function getPanelUser() {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user) return null;
+
+  const { claims, signInProvider } = await getIdTokenResult(user);
+  const isAllowedAdmin = claims.email === adminEmail || allowedAdminUids.has(user.uid);
+  if (auth.currentUser !== user || !isAllowedAdmin || signInProvider !== 'password') return null;
+  if (claims.email_verified !== true) {
+    throw Object.assign(new Error('Potwierdź adres e-mail konta Firebase.'), { code: 'firma/email-not-verified' });
+  }
+  return user;
+}
+
+export async function requirePanelUser() {
+  const user = await getPanelUser();
+  if (!user) throw new Error('Zaloguj się na konto administratora panelu Firma.');
+  return user;
 }
 
 /** Pobiera dokument z Firestore. */
@@ -78,27 +76,6 @@ export async function getSetting(docPath) {
 /** Zapisuje dokument w Firestore. */
 export async function setSetting(docPath, data) {
   await setDoc(doc(db, docPath), data);
-}
-
-/** Odtwarza sesję uprawnień dla panelu Firma po odświeżeniu anonimowego auth. */
-export async function ensureFirmyAdminSession() {
-  const user = await ensureAuth();
-  const now = new Date().toISOString();
-  await setDoc(doc(db, 'firmy_sessions', user.uid), {
-    uid: user.uid,
-    pin: '151100',
-    role: 'admin',
-    clientId: '',
-    clientSlug: '',
-    lastLoginAt: now,
-    updatedAt: now,
-  });
-  return user;
-}
-
-/** Pobiera surowy snapshot (do sprawdzenia exists/metadata). */
-export async function getDocSnapshot(docPath) {
-  return getDoc(doc(db, docPath));
 }
 
 export { app, auth, db, serverTimestamp, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch };

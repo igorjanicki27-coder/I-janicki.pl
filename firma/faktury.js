@@ -18,7 +18,7 @@ import {
   loadState,
   storeAttachment,
   MAX_ATTACHMENT_BYTES,
-} from './storage.js?v=43';
+} from './storage.js?v=44';
 import {
   icon,
   escapeHtml,
@@ -40,10 +40,10 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=60';
+} from './core.js?v=62';
 import { warsawDateKey } from './compensation-reminders.mjs?v=4';
 import { exportInvoiceDirect, openInvoicePreview } from './invoice.js?v=31';
-import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=15';
+import { invoiceAccountingFields, getInvoiceMonthOptions, openOwnInvoiceForm } from './invoice-form.js?v=16';
 import {
   canReleaseInvoiceNumber,
   releaseInvoiceNumber,

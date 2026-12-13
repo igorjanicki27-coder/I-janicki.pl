@@ -1,5 +1,5 @@
 import { SETTLEMENT_START_DATE } from './receivables.mjs?v=2';
-import { ensureFirmyAdminSession, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=20';
+import { requirePanelUser, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=21';
 import {
   normalizeCompensationPayments,
   normalizeCompensationReminder,
@@ -92,7 +92,7 @@ function flushToFirestore(state) {
 
 async function writeStateToFirestore(state, attempt = 1) {
   try {
-    await ensureFirmyAdminSession();
+    await requirePanelUser();
     await setSetting(FIRESTORE_STATE_DOC, {
       state: JSON.stringify(state),
       updatedAt: currentIso(),
@@ -463,7 +463,7 @@ export function saveState(state) {
 
 async function loadFromFirestore() {
   try {
-    await ensureFirmyAdminSession();
+    await requirePanelUser();
     const data = await getSetting(FIRESTORE_STATE_DOC);
     if (data && data.state) {
       const cloud = JSON.parse(data.state);
@@ -633,7 +633,7 @@ export { MAX_ATTACHMENT_BYTES };
  */
 export async function storeAttachment(record) {
   try {
-    await ensureFirmyAdminSession();
+    await requirePanelUser();
     if (record.blob.size > MAX_ATTACHMENT_BYTES) {
       throw new Error(`Plik przekracza limit ${Math.round(MAX_ATTACHMENT_BYTES / 1024)} KB.`);
     }
@@ -684,7 +684,7 @@ export async function storeAttachment(record) {
  */
 export async function getAttachment(id) {
   try {
-    await ensureFirmyAdminSession();
+    await requirePanelUser();
 
     // Pobierz metadane
     const metaSnap = await getDoc(doc(db, ATTACHMENTS_COLLECTION, id));
@@ -734,7 +734,7 @@ export async function getAttachment(id) {
  */
 export async function deleteAttachment(id) {
   try {
-    await ensureFirmyAdminSession();
+    await requirePanelUser();
 
     // Pobierz chunki
     const chunksCol = collection(db, ATTACHMENTS_COLLECTION, id, 'chunks');
