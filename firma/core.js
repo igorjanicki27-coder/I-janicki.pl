@@ -16,8 +16,8 @@ import {
   setSyncFirm,
   flushSync,
   syncFromCloud,
-} from './storage.js?v=44';
-import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, GOOGLE_PROFILES_PATH, clientPath, readPanelRoute } from './routes.mjs?v=5';
+} from './storage.js?v=45';
+import { PANEL_HOME_PATH, OWN_INVOICES_PATH, PUBLICATIONS_PATH, GOOGLE_PROFILES_PATH, clientPath, readPanelRoute } from './routes.mjs?v=6';
 import { receivables } from './receivables.mjs?v=2';
 
 // --- Icons ---

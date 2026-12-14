@@ -1,5 +1,5 @@
-import { getPanelUser, login } from './auth.js?v=21';
-import { loginDestination } from './routes.mjs?v=5';
+import { getPanelUser, login } from './auth.js?v=22';
+import { STATS_PATH, loginDestination } from './routes.mjs?v=6';
 
 const destination = loginDestination(new URL(window.location.href));
 const form = document.getElementById('loginForm');
@@ -7,6 +7,12 @@ const { email, password } = form.elements;
 const submit = form.querySelector('button[type="submit"]');
 const submitLabel = submit.querySelector('span');
 const errorBox = document.getElementById('loginError');
+
+if (destination === STATS_PATH) {
+  document.title = 'Statystyki — logowanie';
+  document.querySelector('.login-brand .brand-mark').textContent = 'Statystyki';
+  document.querySelector('.login-brand .brand-sub').textContent = 'i-JANICKI';
+}
 
 function showError(error) {
   const messages = {
@@ -18,7 +24,7 @@ function showError(error) {
     'auth/network-request-failed': 'Nie udało się połączyć z Firebase. Sprawdź połączenie i spróbuj ponownie.',
     'auth/user-disabled': 'To konto Firebase jest zablokowane.',
     'auth/operation-not-allowed': 'Logowanie e-mailem i hasłem jest wyłączone w Firebase.',
-    'firma/access-denied': 'To konto nie ma dostępu do panelu Firma.',
+    'firma/access-denied': 'To konto nie ma dostępu do tego panelu.',
     'firma/email-not-verified': 'Potwierdź adres e-mail konta Firebase i spróbuj ponownie.',
   };
   errorBox.textContent = messages[error.code] || 'Nie udało się zalogować. Spróbuj ponownie.';

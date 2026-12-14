@@ -6,6 +6,7 @@ import {
   OWN_INVOICES_PATH,
   PUBLICATIONS_PATH,
   GOOGLE_PROFILES_PATH,
+  STATS_PATH,
   clientPath,
   legacyPanelDestination,
   loginDestination,
@@ -49,6 +50,9 @@ test('login returns to the requested internal page and rejects external destinat
   assert.equal(loginDestination(panelUrl(LOGIN_PATH)), PANEL_HOME_PATH);
   assert.equal(loginDestination(panelUrl(loginPath('//example.com/firma/moje-faktury/'))), PANEL_HOME_PATH);
   assert.equal(loginDestination(panelUrl(loginPath('/kontakt/'))), PANEL_HOME_PATH);
+  assert.equal(loginDestination(panelUrl(loginPath(STATS_PATH))), STATS_PATH);
+  assert.equal(loginDestination(panelUrl(loginPath('/stats/index.html'))), STATS_PATH);
+  assert.equal(loginDestination(panelUrl(loginPath('//example.com/stats/'))), PANEL_HOME_PATH);
 });
 
 test('legacy bookmarks use the client list or the corresponding invoice and settlement pages', () => {

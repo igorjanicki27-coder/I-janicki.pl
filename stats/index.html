@@ -11,9 +11,6 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;500;700&family=JetBrains+Mono:wght@400;500;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
-  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore-compat.js"></script>
   <script src="/cookie-consent.js?v=2"></script>
 <script src="../analytics.js?v=12"></script>
   <style>
@@ -98,6 +95,12 @@
       text-transform: uppercase;
     }
 
+    .topbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+
     .back-link {
       display: inline-flex;
       align-items: center;
@@ -107,6 +110,12 @@
       border-radius: 999px;
       color: var(--text-dim);
       transition: border-color 0.2s ease, color 0.2s ease, transform 0.2s ease;
+    }
+
+    button.back-link {
+      background: transparent;
+      font: inherit;
+      cursor: pointer;
     }
 
     .back-link:hover {
@@ -375,7 +384,8 @@
         flex-direction: column;
         align-items: flex-start;
       }
-      .back-link { width: 100%; justify-content: center; }
+      .topbar-actions, .back-link { width: 100%; }
+      .back-link { justify-content: center; }
       .hero, .card, .footnote { padding: 22px; }
       .breakdown-card { padding: 0; }
       .breakdown-heading { padding: 22px 22px 14px; }
@@ -386,23 +396,16 @@
   <script defer src="/assets/quick-call.js?v=2" data-placement="above-actions"></script>
 </head>
 <body>
-  <div id="pinGate" style="position:fixed;inset:0;z-index:9999;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(1,4,10,.92);backdrop-filter:blur(10px);">
-    <div style="width:min(420px,100%);padding:24px;border:1px solid rgba(127,64,255,.35);border-radius:18px;background:rgba(8,11,20,.95);box-shadow:0 0 30px rgba(127,64,255,.2);">
-      <h2 style="font-family:'Orbitron',sans-serif;font-size:1.4rem;margin-bottom:10px;">Dostep chroniony</h2>
-      <p style="color:#9aa0c3;line-height:1.5;margin-bottom:14px;">Podaj PIN, aby otworzyc podstrone statystyk.</p>
-      <label for="pinInput" style="display:block;font-size:.9rem;color:#9aa0c3;margin-bottom:8px;">PIN</label>
-      <input id="pinInput" type="password" inputmode="numeric" autocomplete="off" maxlength="8" style="width:100%;padding:12px 14px;border-radius:12px;border:1px solid rgba(127,64,255,.35);background:#090d15;color:#e6e8ff;" />
-      <button id="pinSubmit" type="button" style="width:100%;margin-top:12px;padding:12px 14px;border:1px solid rgba(64,201,255,.45);border-radius:12px;background:linear-gradient(135deg,#133355,#1a4a78);color:#e6e8ff;font-weight:600;cursor:pointer;">Otworz statystyki</button>
-      <p id="pinMessage" style="min-height:20px;margin-top:10px;color:#9aa0c3;font-size:.9rem;"></p>
-    </div>
-  </div>
-  <div class="shell">
+  <div class="shell" id="statsPanel" hidden>
     <header class="topbar">
       <div class="brand">
         <span class="brand-mark">i-JANICKI</span>
         <span class="brand-sub">Statystyki strony</span>
       </div>
-      <a class="back-link" href="../">← Powrót na stronę główną</a>
+      <div class="topbar-actions">
+        <a class="back-link" href="../">← Powrót na stronę główną</a>
+        <button class="back-link" type="button" id="logoutStats">Wyloguj się</button>
+      </div>
     </header>
 
     <main>
@@ -550,33 +553,38 @@
     <span id="refreshStatsLabel">Odśwież</span>
   </button>
 
-  <script>
-    (function () {
+  <script type="module">
+    import { getPanelUser, logout, onPanelSessionChanged } from '/firma/auth.js?v=22';
+    import { collection, db, doc, getDocFromServer, getDocsFromServer } from '/firma/firebase.js?v=22';
+    import { STATS_PATH, loginPath } from '/firma/routes.mjs?v=6';
+
+    (async function () {
       const GOOGLE_REVIEWS_ENDPOINT = 'https://i-janicki-default-rtdb.europe-west1.firebasedatabase.app/publicGoogleReviews.json';
       const refreshButton = document.getElementById('refreshStats');
       let statsLoading = false;
-      const firebaseConfig =
-        window.IJanickiAnalytics?.config?.firebaseConfig || {
-          apiKey: 'AIzaSyDnBGZh-HSHx2gqFm78S7p86coHk25u0xc',
-          authDomain: 'i-janicki.firebaseapp.com',
-          projectId: 'i-janicki',
-          storageBucket: 'i-janicki.firebasestorage.app',
-          messagingSenderId: '745361888690',
-          appId: '1:745361888690:web:1af2df4ddf8fe7b4d600ab',
-        };
+      const panel = document.getElementById('statsPanel');
+      const logoutButton = document.getElementById('logoutStats');
+      const returnToLogin = loginPath(STATS_PATH);
+      let signingOut = false;
 
-      function ensureFirebaseApp() {
-        if (!window.firebase || typeof window.firebase.initializeApp !== 'function') {
-          throw new Error('Firebase SDK is not available.');
-        }
-
-        return window.firebase.apps.length
-          ? window.firebase.app()
-          : window.firebase.initializeApp(firebaseConfig);
+      function hideStats() {
+        panel.hidden = true;
+        refreshButton.hidden = true;
       }
 
-      function getFirestore() {
-        return window.firebase.firestore(ensureFirebaseApp());
+      function redirectToLogin() {
+        hideStats();
+        window.location.replace(returnToLogin);
+      }
+
+      async function checkSession() {
+        try {
+          if (await getPanelUser()) return true;
+        } catch (error) {
+          console.warn('Nie udało się potwierdzić sesji statystyk:', error.code);
+        }
+        redirectToLogin();
+        return false;
       }
 
       function setValue(id, value) {
@@ -626,9 +634,7 @@
       }
 
       async function fetchAnalyticsEvents() {
-        const snapshot = await getFirestore()
-          .collection('analytics_events')
-          .get({ source: 'server' });
+        const snapshot = await getDocsFromServer(collection(db, 'analytics_events'));
 
         return snapshot.docs.map((doc) => {
           const type = doc.get('type');
@@ -643,8 +649,8 @@
 
       async function loadContactFormCount() {
         try {
-          const snapshot = await getFirestore().collection('contact_form_stats').doc('total').get({ source: 'server' });
-          const count = snapshot.exists ? snapshot.get('totalCount') : null;
+          const snapshot = await getDocFromServer(doc(db, 'contact_form_stats', 'total'));
+          const count = snapshot.exists() ? snapshot.get('totalCount') : null;
           setValue('contactFormsValue', Number.isSafeInteger(count) && count >= 0 ? formatCount(count) : 'Niedost.');
         } catch (_) {
           setValue('contactFormsValue', 'Niedost.');
@@ -806,162 +812,6 @@
         renderBreakdownRows('footerVisitsRows', FOOTER_PAGES, analyticsEvents, 'page_visit', 'path', now);
       }
 
-      function formatLockTime(msLeft) {
-        const totalSeconds = Math.max(1, Math.ceil(msLeft / 1000));
-        const minutes = Math.floor(totalSeconds / 60);
-        const seconds = totalSeconds % 60;
-        return minutes > 0 ? `${minutes}m ${seconds}s` : `${seconds}s`;
-      }
-
-      async function sha256HexUpper(text) {
-        const data = new TextEncoder().encode(String(text));
-        const digest = await crypto.subtle.digest('SHA-256', data);
-        const bytes = Array.from(new Uint8Array(digest));
-        return bytes.map((b) => b.toString(16).padStart(2, '0')).join('').toUpperCase();
-      }
-
-      async function ensureAnonymousUser() {
-        const auth = window.firebase.auth(ensureFirebaseApp());
-        if (auth.currentUser) return auth.currentUser;
-        const result = await auth.signInAnonymously();
-        return result.user;
-      }
-
-      const STATS_MAX_ATTEMPTS = 3;
-      const STATS_LOCK_MINUTES = 5;
-
-      async function getAttemptState(uid) {
-        const snap = await getFirestore().collection('stats_pin_attempts').doc(uid).get();
-        if (!snap.exists) return { failedAttempts: 0, lockUntilMs: 0, exists: false };
-        return {
-          failedAttempts: Number(snap.get('failedAttempts')) || 0,
-          lockUntilMs: parseTimestampToMs(snap.get('lockUntil')),
-          exists: true,
-        };
-      }
-
-      async function tryOpenSessionWithHash(uid, pinHash) {
-        const db = getFirestore();
-        const attemptRef = db.collection('stats_pin_attempts').doc(uid);
-        const sessionRef = db.collection('stats_sessions').doc(uid);
-        const nowMs = Date.now();
-
-        const batch = db.batch();
-        batch.set(attemptRef, {
-          uid,
-          pinHash,
-          failedAttempts: 0,
-          lockUntil: window.firebase.firestore.Timestamp.fromMillis(nowMs - 1000),
-          updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
-        batch.set(sessionRef, {
-          uid,
-          pinHash,
-          unlockUntil: window.firebase.firestore.Timestamp.fromMillis(nowMs + 2 * 60 * 60 * 1000),
-          updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
-
-        await batch.commit();
-      }
-
-      async function registerFailedAttempt(uid, pinHash, prevFailedAttempts) {
-        const db = getFirestore();
-        const attemptRef = db.collection('stats_pin_attempts').doc(uid);
-        const nowMs = Date.now();
-
-        const nextAttempts = prevFailedAttempts >= STATS_MAX_ATTEMPTS ? 1 : prevFailedAttempts + 1;
-        const isLocking = nextAttempts >= STATS_MAX_ATTEMPTS;
-        const lockUntil = isLocking
-          ? window.firebase.firestore.Timestamp.fromMillis(nowMs + STATS_LOCK_MINUTES * 60 * 1000)
-          : window.firebase.firestore.Timestamp.fromMillis(nowMs - 1000);
-
-        await attemptRef.set({
-          uid,
-          pinHash,
-          failedAttempts: nextAttempts,
-          lockUntil,
-          updatedAt: window.firebase.firestore.FieldValue.serverTimestamp(),
-        }, { merge: true });
-
-        return {
-          code: isLocking ? 'LOCKED' : 'INVALID_PIN',
-          remainingAttempts: Math.max(0, STATS_MAX_ATTEMPTS - nextAttempts),
-          lockRemainingMs: isLocking ? STATS_LOCK_MINUTES * 60 * 1000 : 0,
-        };
-      }
-
-      async function initPinGate() {
-        const gate = document.getElementById('pinGate');
-        const input = document.getElementById('pinInput');
-        const submit = document.getElementById('pinSubmit');
-        const message = document.getElementById('pinMessage');
-
-        function setMessage(text, isError) {
-          message.textContent = text;
-          message.style.color = isError ? '#ff8ca0' : '#9aa0c3';
-        }
-
-        async function onSubmit() {
-          const enteredPin = String(input.value || '').trim();
-          if (!enteredPin) {
-            setMessage('Wpisz PIN.', true);
-            return;
-          }
-          input.disabled = true;
-          submit.disabled = true;
-          setMessage('Weryfikacja PIN...', false);
-
-          try {
-            const user = await ensureAnonymousUser();
-            const pinHash = await sha256HexUpper(enteredPin);
-            const state = await getAttemptState(user.uid);
-            const nowMs = Date.now();
-
-            if (Number.isFinite(state.lockUntilMs) && state.lockUntilMs > nowMs) {
-              setMessage(`Blokada aktywna. Sprobuj ponownie za ${formatLockTime(state.lockUntilMs - nowMs)}.`, true);
-              input.value = '';
-              return;
-            }
-
-            try {
-              await tryOpenSessionWithHash(user.uid, pinHash);
-              gate.style.display = 'none';
-              refreshButton.hidden = false;
-              await loadStats();
-              return;
-            } catch (error) {
-              const isPermissionDenied = error && (
-                error.code === 'permission-denied'
-                || String(error.message || '').toLowerCase().includes('permission')
-              );
-              if (!isPermissionDenied) throw error;
-
-              const attempt = await registerFailedAttempt(user.uid, pinHash, state.failedAttempts);
-              if (attempt.code === 'LOCKED') {
-                setMessage(`Za duzo prob. Blokada na ${STATS_LOCK_MINUTES} minut.`, true);
-              } else {
-                setMessage(`Niepoprawny PIN. Pozostalo prob: ${attempt.remainingAttempts}.`, true);
-              }
-              input.value = '';
-              return;
-            }
-          } catch (error) {
-            console.warn('Stats PIN gate error:', error);
-            setMessage('Nie udalo sie zweryfikowac PIN. Sprobuj ponownie.', true);
-            input.value = '';
-          } finally {
-            input.disabled = false;
-            submit.disabled = false;
-            input.focus();
-          }
-        }
-
-        submit.addEventListener('click', onSubmit);
-        input.addEventListener('keydown', (event) => {
-          if (event.key === 'Enter') onSubmit();
-        });
-      }
-
       async function loadStats() {
         if (statsLoading) return;
         statsLoading = true;
@@ -970,7 +820,6 @@
         setValue('refreshStatsLabel', 'Odświeżanie…');
         setStatus('Odświeżanie danych…');
         try {
-          ensureFirebaseApp();
           await loadContactFormCount();
           const analyticsEvents = await fetchAnalyticsEvents();
           let googleReviews = [];
@@ -1008,6 +857,7 @@
             : ' Opinie Google są chwilowo niedostępne.';
           setStatus(`Ostatnie odświeżenie: ${new Date().toLocaleString('pl-PL')}.${reviewsStatus}`);
         } catch (err) {
+          if (err?.code === 'permission-denied' && !await checkSession()) return;
           console.warn('Stats page load error:', err);
           setValue('visitsValue', 'Blad');
           setValue('tutorialValue', 'Blad');
@@ -1033,8 +883,36 @@
         }
       }
 
+      if (!await checkSession()) return;
+      panel.hidden = false;
+      refreshButton.hidden = false;
+      onPanelSessionChanged(() => {
+        if (!signingOut) void checkSession();
+      });
+      window.addEventListener('pagehide', (event) => {
+        if (event.persisted) hideStats();
+      });
+      window.addEventListener('pageshow', async (event) => {
+        if (event.persisted && await checkSession()) {
+          panel.hidden = false;
+          refreshButton.hidden = false;
+        }
+      });
+      logoutButton.addEventListener('click', async () => {
+        if (signingOut) return;
+        signingOut = true;
+        logoutButton.disabled = true;
+        try {
+          await logout();
+          redirectToLogin();
+        } catch {
+          signingOut = false;
+          logoutButton.disabled = false;
+          setStatus('Nie udało się wylogować. Spróbuj ponownie.');
+        }
+      });
       refreshButton.addEventListener('click', loadStats);
-      initPinGate();
+      await loadStats();
     })();
   </script>
 </body>

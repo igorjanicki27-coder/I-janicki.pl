@@ -153,48 +153,15 @@ service cloud.firestore {
         && request.resource.data.ownerUid == request.auth.uid;
     }
 
-    function isFirmyAdmin() {
+    function isPanelAdmin() {
       return isAuthenticated()
         && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'password'
-        && (request.auth.uid == 'sFc2S47Nm7MWomL1NWym84fBLIf1' || isMaster());
-    }
-
-    function statsSettingsExists() {
-      return exists(/databases/$(database)/documents/stats_settings/default);
-    }
-
-    function statsPinHash() {
-      return get(/databases/$(database)/documents/stats_settings/default).data.pinHash;
-    }
-
-    function statsMaxAttempts() {
-      return statsSettingsExists()
-        && get(/databases/$(database)/documents/stats_settings/default).data.maxAttempts is int
-        && get(/databases/$(database)/documents/stats_settings/default).data.maxAttempts >= 1
-        && get(/databases/$(database)/documents/stats_settings/default).data.maxAttempts <= 10
-        ? get(/databases/$(database)/documents/stats_settings/default).data.maxAttempts
-        : 3;
-    }
-
-    function statsLockMinutes() {
-      return statsSettingsExists()
-        && get(/databases/$(database)/documents/stats_settings/default).data.lockMinutes is int
-        && get(/databases/$(database)/documents/stats_settings/default).data.lockMinutes >= 1
-        && get(/databases/$(database)/documents/stats_settings/default).data.lockMinutes <= 60
-        ? get(/databases/$(database)/documents/stats_settings/default).data.lockMinutes
-        : 5;
-    }
-
-    function hasActiveStatsSession() {
-      return isAuthenticated()
-        && exists(/databases/$(database)/documents/stats_sessions/$(request.auth.uid))
-        && get(/databases/$(database)/documents/stats_sessions/$(request.auth.uid)).data.unlockUntil is timestamp
-        && get(/databases/$(database)/documents/stats_sessions/$(request.auth.uid)).data.unlockUntil > request.time;
+        && request.auth.uid == 'niB4sSHEUwhGXSoA3h79QqXWnsT2';
     }
 
     match /analytics_events/{id} {
-      allow list: if hasActiveStatsSession();
+      allow list: if isPanelAdmin();
       allow create: if isValidAnalyticsEvent();
     }
 
@@ -205,7 +172,7 @@ service cloud.firestore {
     }
 
     match /contact_form_stats/total {
-      allow get: if hasActiveStatsSession();
+      allow get: if isPanelAdmin();
       // Counters are written only by the authenticated retention worker.
       allow list, create, update, delete: if false;
     }
@@ -610,12 +577,12 @@ service cloud.firestore {
     }
 
     match /firmy_settings/state {
-      allow get, create, update, delete: if isFirmyAdmin();
+      allow get, create, update, delete: if isPanelAdmin();
     }
 
     match /attachments/{attachmentId} {
-      allow get, list: if isFirmyAdmin();
-      allow create, update: if isFirmyAdmin()
+      allow get, list: if isPanelAdmin();
+      allow create, update: if isPanelAdmin()
         && request.resource.data.keys().hasOnly([
           'id',
           'name',
@@ -634,140 +601,60 @@ service cloud.firestore {
         && request.resource.data.chunkCount >= 1
         && request.resource.data.chunkCount <= 8
         && request.resource.data.createdAt is string;
-      allow delete: if isFirmyAdmin();
+      allow delete: if isPanelAdmin();
 
       match /chunks/{chunkId} {
-        allow get, list: if isFirmyAdmin();
-        allow create, update: if isFirmyAdmin()
+        allow get, list: if isPanelAdmin();
+        allow create, update: if isPanelAdmin()
           && request.resource.data.keys().hasOnly(['index', 'data'])
           && request.resource.data.index is int
           && request.resource.data.index >= 0
           && request.resource.data.index < 8
           && request.resource.data.data is string
           && request.resource.data.data.size() <= 900 * 1024;
-        allow delete: if isFirmyAdmin();
+        allow delete: if isPanelAdmin();
       }
     }
 
     match /firmy_clients/{clientId} {
-      allow get: if isFirmyAdmin();
-      allow list: if isFirmyAdmin();
-      allow create, update, delete: if isFirmyAdmin();
+      allow get: if isPanelAdmin();
+      allow list: if isPanelAdmin();
+      allow create, update, delete: if isPanelAdmin();
 
       match /months/{monthId} {
-        allow get: if isFirmyAdmin();
+        allow get: if isPanelAdmin();
         allow list: if false;
-        allow create, update, delete: if isFirmyAdmin();
+        allow create, update, delete: if isPanelAdmin();
       }
 
       match /expenses/{expenseId} {
-        allow get, list: if isFirmyAdmin();
-        allow create, update, delete: if isFirmyAdmin();
+        allow get, list: if isPanelAdmin();
+        allow create, update, delete: if isPanelAdmin();
       }
 
       match /post_tabs/{tabId} {
-        allow get, list: if isFirmyAdmin();
-        allow create, update, delete: if isFirmyAdmin();
+        allow get, list: if isPanelAdmin();
+        allow create, update, delete: if isPanelAdmin();
       }
 
       match /posts/{postId} {
-        allow get, list: if isFirmyAdmin();
-        allow create, update, delete: if isFirmyAdmin();
+        allow get, list: if isPanelAdmin();
+        allow create, update, delete: if isPanelAdmin();
       }
     }
 
     match /firmy_publications/index {
-      allow get: if isFirmyAdmin();
-      allow create, update: if isFirmyAdmin()
+      allow get: if isPanelAdmin();
+      allow create, update: if isPanelAdmin()
         && request.resource.data.keys().hasOnly(['companies'])
         && request.resource.data.companies is list;
 
       match /companies/{clientId} {
-        allow get, list: if isFirmyAdmin();
-        allow create, update: if isFirmyAdmin()
+        allow get, list: if isPanelAdmin();
+        allow create, update: if isPanelAdmin()
           && request.resource.data.keys().hasOnly(['tabs'])
           && request.resource.data.tabs is list;
       }
-    }
-
-    match /stats_settings/{settingId} {
-      allow get: if false;
-      allow list: if false;
-      allow create, update, delete: if isMaster();
-    }
-
-    match /stats_pin_attempts/{attemptId} {
-      allow get: if isOwner(attemptId);
-      allow list: if false;
-      allow create: if isOwner(attemptId)
-        && statsSettingsExists()
-        && statsPinHash() is string
-        && request.resource.data.keys().hasOnly(['uid', 'pinHash', 'failedAttempts', 'lockUntil', 'updatedAt'])
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.pinHash is string
-        && request.resource.data.failedAttempts is int
-        && request.resource.data.lockUntil is timestamp
-        && request.resource.data.updatedAt == request.time
-        && (
-          (request.resource.data.pinHash == statsPinHash()
-            && request.resource.data.failedAttempts == 0
-            && request.resource.data.lockUntil <= request.time)
-          || (request.resource.data.pinHash != statsPinHash()
-            && request.resource.data.failedAttempts == 1
-            && request.resource.data.lockUntil <= request.time)
-        );
-      allow update: if isOwner(attemptId)
-        && resource.data.uid == request.auth.uid
-        && statsSettingsExists()
-        && statsPinHash() is string
-        && request.resource.data.keys().hasOnly(['uid', 'pinHash', 'failedAttempts', 'lockUntil', 'updatedAt'])
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.pinHash is string
-        && request.resource.data.updatedAt == request.time
-        && request.resource.data.failedAttempts is int
-        && resource.data.lockUntil <= request.time
-        && (
-          // Success: reset attempts
-          (request.resource.data.pinHash == statsPinHash()
-            && request.resource.data.failedAttempts == 0
-            && request.resource.data.lockUntil <= request.time)
-          // Failure: increment attempts and maybe lock
-          || (request.resource.data.pinHash != statsPinHash()
-            && (
-              request.resource.data.failedAttempts == resource.data.failedAttempts + 1
-              || (
-                resource.data.failedAttempts >= statsMaxAttempts()
-                && request.resource.data.failedAttempts == 1
-              )
-            )
-            && (
-              request.resource.data.failedAttempts >= statsMaxAttempts()
-                ? request.resource.data.lockUntil == request.time + duration.value(statsLockMinutes(), 'm')
-                : request.resource.data.lockUntil <= request.time
-            ))
-        );
-      allow delete: if false;
-    }
-
-    match /stats_sessions/{uid} {
-      allow get: if isOwner(uid);
-      allow list: if false;
-      allow create, update: if isOwner(uid)
-        && statsSettingsExists()
-        && statsPinHash() is string
-        && existsAfter(/databases/$(database)/documents/stats_pin_attempts/$(uid))
-        && getAfter(/databases/$(database)/documents/stats_pin_attempts/$(uid)).data.failedAttempts == 0
-        && getAfter(/databases/$(database)/documents/stats_pin_attempts/$(uid)).data.lockUntil <= request.time
-        && request.resource.data.keys().hasOnly(['uid', 'pinHash', 'unlockUntil', 'updatedAt'])
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.pinHash is string
-        && request.resource.data.pinHash == statsPinHash()
-        && request.resource.data.unlockUntil is timestamp
-        && request.resource.data.unlockUntil > request.time
-        && request.resource.data.unlockUntil <= request.time + duration.value(12, 'h')
-        && request.resource.data.updatedAt == request.time
-        ;
-      allow delete: if isOwner(uid);
     }
 
     // Czaty, komendy, presence i telemetry dzialaja w Realtime Database,

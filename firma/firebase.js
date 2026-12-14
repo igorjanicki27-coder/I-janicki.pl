@@ -10,7 +10,9 @@ import {
   doc,
   collection,
   getDoc,
+  getDocFromServer,
   getDocs,
+  getDocsFromServer,
   setDoc,
   deleteDoc,
   writeBatch,
@@ -44,17 +46,15 @@ const db = (() => {
 
 /* ── Auth helpers ──────────────────────────────────────────── */
 
-const adminEmail = 'kontakt@i-janicki.pl';
-const allowedAdminUids = new Set(['sFc2S47Nm7MWomL1NWym84fBLIf1']);
+const panelAdminUid = 'niB4sSHEUwhGXSoA3h79QqXWnsT2';
 
 export async function getPanelUser() {
   await auth.authStateReady();
   const user = auth.currentUser;
-  if (!user) return null;
+  if (!user || user.uid !== panelAdminUid) return null;
 
   const { claims, signInProvider } = await getIdTokenResult(user);
-  const isAllowedAdmin = claims.email === adminEmail || allowedAdminUids.has(user.uid);
-  if (auth.currentUser !== user || !isAllowedAdmin || signInProvider !== 'password') return null;
+  if (auth.currentUser !== user || signInProvider !== 'password') return null;
   if (claims.email_verified !== true) {
     throw Object.assign(new Error('Potwierdź adres e-mail konta Firebase.'), { code: 'firma/email-not-verified' });
   }
@@ -78,4 +78,4 @@ export async function setSetting(docPath, data) {
   await setDoc(doc(db, docPath), data);
 }
 
-export { app, auth, db, serverTimestamp, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch };
+export { app, auth, db, serverTimestamp, doc, collection, setDoc, getDoc, getDocFromServer, getDocs, getDocsFromServer, deleteDoc, writeBatch };

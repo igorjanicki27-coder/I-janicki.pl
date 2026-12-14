@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
-import { webcrypto } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { STATS_PATH, loginPath } from '../firma/routes.mjs';
 
 const source = name => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
 const companies = ['elmet', 'el-tech', 'suszycka', 'sredzka-korona', 'centrum-przyjec', 'i-janek', 'strzelca'];
@@ -152,7 +152,7 @@ test('failed counter requests leave the visitor on the clean home URL', async ()
   assert.equal(page.requests.length, 1);
 });
 
-test('Stats separates footer data and refreshes it without reopening the PIN session', async () => {
+test('Stats requires the shared administrator session and refreshes footer data', async () => {
   const now = Date.now();
   const events = [
     { type: 'page_visit', path: '/', timestamp: new Date(now - 1000) },
@@ -174,45 +174,49 @@ test('Stats separates footer data and refreshes it without reopening the PIN ses
   let eventReads = 0;
   let formReads = 0;
   let reviewReads = 0;
-  let sessionCommits = 0;
+  let signedIn = false;
+  let sessionChanged;
   let failNextRead = false;
-  const db = {
-    collection: name => ({
-      get: async options => {
-        assert.equal(options.source, 'server');
-        eventReads++;
-        if (failNextRead) { failNextRead = false; throw new Error('Offline'); }
-        return { docs: events.map(event => ({ get: key => event[key] })) };
-      },
-      doc: () => ({ get: async options => {
-        if (name !== 'contact_form_stats') return { exists: false };
-        assert.equal(options.source, 'server');
-        formReads++;
-        return { exists: true, get: () => formReads };
-      } }),
-    }),
-    batch: () => ({ set() {}, commit: async () => { sessionCommits++; } }),
-  };
-  const firestore = () => db;
-  firestore.Timestamp = { fromMillis: value => value };
-  firestore.FieldValue = { serverTimestamp: () => new Date() };
-  const app = {};
-  const window = { firebase: { apps: [app], app: () => app, initializeApp: () => app,
-    firestore, auth: () => ({ currentUser: { uid: 'test-user' } }),
-  } };
+  const redirects = [];
+  const window = { location: { replace: (target) => redirects.push(target) }, addEventListener() {} };
   const html = source('stats/index.html');
-  const script = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].at(-1)[1];
-  vm.runInNewContext(script, { window, document, crypto: webcrypto, TextEncoder, URL, console: { warn() {} },
+  const script = html.match(/<script type="module">([\s\S]*?)<\/script>/)[1]
+    .replace(/^\s*import .+;$/gm, '');
+  const context = {
+    window, document, URL, console: { warn() {} }, STATS_PATH, loginPath,
+    getPanelUser: async () => signedIn ? { uid: 'admin' } : null,
+    onPanelSessionChanged: (callback) => { sessionChanged = callback; },
+    logout: async () => { signedIn = false; },
+    db: {},
+    collection: (_, name) => name,
+    doc: (_, collectionName, id) => [collectionName, id],
+    getDocsFromServer: async (name) => {
+      assert.equal(name, 'analytics_events');
+      eventReads++;
+      if (failNextRead) { failNextRead = false; throw new Error('Offline'); }
+      return { docs: events.map(event => ({ get: key => event[key] })) };
+    },
+    getDocFromServer: async (parts) => {
+      assert.deepEqual(parts, ['contact_form_stats', 'total']);
+      formReads++;
+      return { exists: () => true, get: () => formReads };
+    },
     fetch: async (_, options) => {
       assert.equal(options.cache, 'no-store');
       reviewReads++;
       return { ok: true, json: async () => ({ reviews: [] }) };
     },
-  });
+  };
+  await vm.runInNewContext(script, context);
   const refreshButton = nodes.get('refreshStats');
+  assert.equal(nodes.get('statsPanel').hidden, true);
   assert.equal(refreshButton.hidden, true);
-  await nodes.get('pinSubmit').handlers.click();
-  assert.equal(nodes.get('pinGate').style.display, 'none');
+  assert.deepEqual(redirects, [loginPath(STATS_PATH)]);
+  assert.equal(eventReads + formReads + reviewReads, 0);
+
+  signedIn = true;
+  await vm.runInNewContext(script, context);
+  assert.equal(nodes.get('statsPanel').hidden, false);
   assert.equal(refreshButton.hidden, false);
   assert.equal(nodes.get('visitsValue').textContent, '1');
   assert.equal(nodes.get('todayVisits').textContent, '1');
@@ -235,7 +239,6 @@ test('Stats separates footer data and refreshes it without reopening the PIN ses
   assert.equal(eventReads, 2);
   assert.equal(formReads, 2);
   assert.equal(reviewReads, 2);
-  assert.equal(sessionCommits, 1);
   assert.equal(nodes.get('visitsValue').textContent, '2');
   assert.equal(nodes.get('contactFormsValue').textContent, '2');
   assert.match(nodes.get('footerVisitsRows').innerHTML, /<td>ELMET<\/td><td>2<\/td><td>2<\/td><td>2<\/td><td>3<\/td>/);
@@ -250,5 +253,16 @@ test('Stats separates footer data and refreshes it without reopening the PIN ses
   assert.match(nodes.get('statsStatus').textContent, /Nie udalo sie/);
   await refreshButton.handlers.click();
   assert.equal(nodes.get('visitsValue').textContent, '2');
-  assert.equal(sessionCommits, 1);
+  await nodes.get('logoutStats').handlers.click();
+  assert.equal(signedIn, false);
+  assert.equal(nodes.get('statsPanel').hidden, true);
+  assert.equal(refreshButton.hidden, true);
+  assert.equal(redirects.at(-1), loginPath(STATS_PATH));
+
+  signedIn = true;
+  await vm.runInNewContext(script, context);
+  signedIn = false;
+  sessionChanged();
+  await new Promise(setImmediate);
+  assert.equal(nodes.get('statsPanel').hidden, true);
 });

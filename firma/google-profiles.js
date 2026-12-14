@@ -1,4 +1,4 @@
-import { escapeHtml as esc, icon, labeledInput, updateTopbar } from './core.js?v=62';
+import { escapeHtml as esc, icon, labeledInput, updateTopbar } from './core.js?v=63';
 import { businessScope, googleProfileApi } from './google-profile-api.mjs?v=1';
 import {
   csvColumns, fieldsFromPost, importSizeLimit, postActions, postTypes, prepareGooglePost, preparePostImport, safeWebUrl,

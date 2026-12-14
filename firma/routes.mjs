@@ -1,5 +1,6 @@
 export const LOGIN_PATH = '/firma/logowanie/';
 export const PANEL_HOME_PATH = '/firma/';
+export const STATS_PATH = '/stats/';
 export const CLIENT_PATH = '/firma/klienci/klient/';
 export const OWN_INVOICES_PATH = '/firma/moje-faktury/';
 export const PUBLICATIONS_PATH = '/firma/publikacje/';
@@ -67,7 +68,10 @@ export function loginDestination(url) {
   if (!returnPath) return PANEL_HOME_PATH;
   try {
     const destination = new URL(returnPath, url.origin);
-    if (destination.origin === url.origin) return readPanelRoute(destination).path;
+    if (destination.origin === url.origin) {
+      if ([STATS_PATH, '/stats', '/stats/index.html'].includes(destination.pathname)) return STATS_PATH;
+      return readPanelRoute(destination).path;
+    }
   } catch {
     // An invalid return address leads to the client list.
   }

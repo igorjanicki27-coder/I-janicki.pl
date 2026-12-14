@@ -1,5 +1,5 @@
-import { getPanelUser, logout, onPanelSessionChanged } from './auth.js?v=21';
-import { LOGIN_PATH, PUBLICATIONS_PATH, loginPath, publicationSlugFromPath, readPanelRoute } from './routes.mjs?v=5';
+import { getPanelUser, logout, onPanelSessionChanged } from './auth.js?v=22';
+import { LOGIN_PATH, PUBLICATIONS_PATH, loginPath, publicationSlugFromPath, readPanelRoute } from './routes.mjs?v=6';
 
 const url = new URL(window.location.href);
 // GitHub Pages serves the static index after a redirect from its custom 404 page.
@@ -59,13 +59,13 @@ if (await checkSession()) {
     });
 
     if (section === 'invoices' || section === 'my-invoices') {
-      void import('./faktury.js?v=76').then(({ startInvoicePage }) => startInvoicePage());
+      void import('./faktury.js?v=77').then(({ startInvoicePage }) => startInvoicePage());
     } else if (section === 'publications') {
-      void import('./publications.js?v=9');
+      void import('./publications.js?v=10');
     } else if (section === 'google-profiles') {
-      void import('./google-profiles.js?v=3');
+      void import('./google-profiles.js?v=4');
     } else {
-      void import('./budzet.js?v=112');
+      void import('./budzet.js?v=113');
     }
   }
 }

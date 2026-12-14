@@ -1,12 +1,12 @@
-import { getPanelUser } from './auth.js?v=21';
+import { getPanelUser } from './auth.js?v=22';
 import {
   closeModal, escapeHtml, firmDisplayName, icon, labeledInput, loadPanelState,
   modalActions, openModal, setModalRoot, updateTopbar,
-} from './core.js?v=62';
+} from './core.js?v=63';
 import { formatDate, uid } from './logic.js?v=27';
 import { isPostDate, postTodayKey } from './post-schedule.mjs';
 import { PUBLICATION_FREQUENCIES, hasOverduePublications, publicationEntriesForYear, setPublicationDone } from './publication-schedule.mjs?v=2';
-import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=3';
+import { addPublicationCompany, loadPublicationCompanies, loadPublicationSchedules, loadPublicationTabs, updatePublicationTabs } from './publication-storage.js?v=4';
 import { PUBLICATIONS_PATH, publicationPath, readPanelRoute } from './routes.mjs?v=4';
 
 const root = document.getElementById('app');

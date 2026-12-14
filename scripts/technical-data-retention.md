@@ -2,11 +2,11 @@
 
 ## Zakres
 
-Kod publicznej strony nie zapisuje IP, User-Agent ani systemu operacyjnego odwiedzającego. W Firestore zapisuje pojedyncze zdarzenia (`analytics_events`: typ, ścieżka, data, ewentualnie kanał kontaktu) oraz stan prób logowania i sesji panelu statystyk (`stats_pin_attempts`, `stats_sessions`). Skrypt `cleanup-technical-data.mjs` obejmuje wyłącznie dwie kolekcje bezpieczeństwa: `stats_pin_attempts` i `stats_sessions`, bez podkolekcji. Statystyki `analytics_events` mają osobny mechanizm minimalizacji pól, zachowujący historię `/stats`, i nie są usuwane przez ten skrypt.
+Kod publicznej strony zapisuje w Firestore pojedyncze zdarzenia (`analytics_events`) zawierające typ, ścieżkę, datę i opcjonalnie kanał kontaktu. Panel `/stats` korzysta z Firebase Authentication. Skrypt `cleanup-technical-data.mjs` usuwa przeterminowane dokumenty z dawnych kolekcji logowania PIN-em `stats_pin_attempts` i `stats_sessions`. Zdarzenia `analytics_events` podlegają osobnej minimalizacji pól, która zachowuje historię statystyk.
 
 Próby logowania i sesje są usuwane po 90 × 24 godzinach od ostatniego `updatedAt` nadanego przez serwer; dla starych rekordów bez tego pola używane jest `createTime`. Skrypt działa także dla dotychczasowych rekordów, nie wymaga migracji ani dodatkowych indeksów. Zmiana rekordu między odczytem a usunięciem chroni go przed usunięciem dzięki warunkowi `currentDocument.updateTime`.
 
-Zgody cookies mają odrębny okres 12 miesięcy i własny workflow. Dane klientów, zamówienia, dokumenty rozliczeniowe, konta oraz dane aplikacji i-JANEK nie są objęte tym czyszczeniem. Blokady PIN-ów panelu firmowego stanowią konfigurację dostępu, a nie historię zdarzeń, i nie są automatycznie zdejmowane.
+Zgody cookies mają odrębny okres 12 miesięcy i własny workflow.
 
 ## Uruchomienie
 

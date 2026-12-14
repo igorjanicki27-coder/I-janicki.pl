@@ -17,9 +17,9 @@ const owner = { uid: 'owner-1', email: 'client@example.com' }
 const stranger = { uid: 'owner-2', email: 'other@example.com' }
 const master = { uid: 'master-1', email: 'kontakt@i-janicki.pl' }
 const passwordSession = { sign_in_provider: 'password', identities: {} }
-const firmaAdmin = { email: master.email, email_verified: true, firebase: passwordSession }
-const extraFirmaAdminUid = 'sFc2S47Nm7MWomL1NWym84fBLIf1'
-const extraFirmaAdmin = { ...firmaAdmin, email: 'firma-admin@example.com' }
+const panelAdminUid = 'niB4sSHEUwhGXSoA3h79QqXWnsT2'
+const previousFirmaAdminUid = 'sFc2S47Nm7MWomL1NWym84fBLIf1'
+const panelAdmin = { email: 'firma-admin@example.com', email_verified: true, firebase: passwordSession }
 const deviceId = 'CLIENT-PC-ABC123'
 let environment
 
@@ -88,7 +88,7 @@ test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowane
     ])
   })
 
-  const admin = environment.authenticatedContext(master.uid, firmaAdmin).firestore()
+  const admin = environment.authenticatedContext(panelAdminUid, panelAdmin).firestore()
   await assertSucceeds(getDoc(doc(admin, ...state)))
   await assertSucceeds(updateDoc(doc(admin, ...state), { state: '{"firms":[]}' }))
   await assertSucceeds(getDoc(doc(admin, ...firm)))
@@ -96,19 +96,14 @@ test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowane
   await assertFails(getDoc(doc(admin, ...oldSettings)))
   await assertFails(getDoc(doc(admin, ...oldSession)))
 
-  const extraAdmin = environment.authenticatedContext(extraFirmaAdminUid, extraFirmaAdmin).firestore()
-  await assertSucceeds(getDoc(doc(extraAdmin, ...state)))
-  await assertSucceeds(updateDoc(doc(extraAdmin, ...state), { state: '{"firms":[]}' }))
-
   const denied = [
     environment.unauthenticatedContext(),
     environment.authenticatedContext('previous-admin', { firebase: { sign_in_provider: 'anonymous', identities: {} } }),
-    environment.authenticatedContext(stranger.uid, { ...firmaAdmin, email: stranger.email }),
-    environment.authenticatedContext(master.uid, { ...firmaAdmin, email_verified: false }),
-    environment.authenticatedContext(master.uid, { ...firmaAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
-    environment.authenticatedContext(stranger.uid, extraFirmaAdmin),
-    environment.authenticatedContext(extraFirmaAdminUid, { ...extraFirmaAdmin, email_verified: false }),
-    environment.authenticatedContext(extraFirmaAdminUid, { ...extraFirmaAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
+    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email }),
+    environment.authenticatedContext(stranger.uid, panelAdmin),
+    environment.authenticatedContext(previousFirmaAdminUid, panelAdmin),
+    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, email_verified: false }),
+    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
   ]
   for (const context of denied) {
     const db = context.firestore()
@@ -122,8 +117,8 @@ test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowane
 
 test('harmonogramy publikacji można odczytać i aktualizować tylko w sesji administratora', async () => {
   const index = ['firmy_publications', 'index']
-  const admin = environment.authenticatedContext(master.uid, firmaAdmin).firestore()
-  const client = environment.authenticatedContext(owner.uid, { ...firmaAdmin, email: owner.email }).firestore()
+  const admin = environment.authenticatedContext(panelAdminUid, panelAdmin).firestore()
+  const client = environment.authenticatedContext(owner.uid, { ...panelAdmin, email: owner.email }).firestore()
   const anonymous = environment.unauthenticatedContext().firestore()
 
   await assertSucceeds(getDoc(doc(admin, ...index)))
@@ -139,6 +134,43 @@ test('harmonogramy publikacji można odczytać i aktualizować tylko w sesji adm
   await assertFails(getDocs(collection(client, ...index, 'companies')))
   await assertFails(updateDoc(doc(client, ...index, 'companies', 'company'), { tabs: [] }))
   await assertFails(getDoc(doc(anonymous, ...index)))
+})
+
+test('tylko administrator panelu może odczytywać statystyki, także po wyłączeniu dostępu przez PIN', async () => {
+  const oldUid = 'stats-pin-user'
+  const oldSession = ['stats_sessions', oldUid]
+  const counter = ['contact_form_stats', 'total']
+  await environment.withSecurityRulesDisabled(async (context) => {
+    const db = context.firestore()
+    await setDoc(doc(db, ...oldSession), { uid: oldUid, unlockUntil: new Date(Date.now() + 60_000) })
+    await setDoc(doc(db, ...counter), { totalCount: 19 })
+  })
+
+  const publicDb = environment.unauthenticatedContext().firestore()
+  const event = { type: 'page_visit', path: '/kontakt/', timestamp: new Date() }
+  await assertSucceeds(setDoc(doc(publicDb, 'analytics_events', 'new-visit'), event))
+
+  const admin = environment.authenticatedContext(panelAdminUid, panelAdmin).firestore()
+  await assertSucceeds(getDocs(collection(admin, 'analytics_events')))
+  await assertSucceeds(getDoc(doc(admin, ...counter)))
+  await assertFails(setDoc(doc(admin, ...counter), { totalCount: 20 }))
+
+  const oldPin = environment.authenticatedContext(oldUid, {
+    firebase: { sign_in_provider: 'anonymous', identities: {} },
+  }).firestore()
+  const denied = [
+    publicDb,
+    oldPin,
+    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email }).firestore(),
+    environment.authenticatedContext(previousFirmaAdminUid, panelAdmin).firestore(),
+    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, email_verified: false }).firestore(),
+    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }).firestore(),
+  ]
+  for (const db of denied) {
+    await assertFails(getDocs(collection(db, 'analytics_events')))
+    await assertFails(getDoc(doc(db, ...counter)))
+  }
+  await assertFails(getDoc(doc(oldPin, ...oldSession)))
 })
 
 function cookieDecision(consentId = 'choice-1') {
