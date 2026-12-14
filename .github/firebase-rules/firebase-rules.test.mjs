@@ -19,7 +19,7 @@ const master = { uid: 'master-1', email: 'kontakt@i-janicki.pl' }
 const passwordSession = { sign_in_provider: 'password', identities: {} }
 const panelAdminUid = 'niB4sSHEUwhGXSoA3h79QqXWnsT2'
 const previousFirmaAdminUid = 'sFc2S47Nm7MWomL1NWym84fBLIf1'
-const panelAdmin = { email: 'firma-admin@example.com', email_verified: true, firebase: passwordSession }
+const panelAdmin = { email: 'firma-admin@example.com', email_verified: false, firebase: passwordSession }
 const deviceId = 'CLIENT-PC-ABC123'
 let environment
 
@@ -71,7 +71,7 @@ after(async () => {
   await environment.cleanup()
 })
 
-test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowanego hasłem', async () => {
+test('dane panelu Firma wymagają logowania hasłem na konto z dozwolonym UID', async () => {
   const state = ['firmy_settings', 'state']
   const firm = ['firmy_clients', 'company']
   const attachment = ['attachments', 'invoice-pdf']
@@ -99,10 +99,9 @@ test('dane panelu Firma wymagają potwierdzonego konta administratora zalogowane
   const denied = [
     environment.unauthenticatedContext(),
     environment.authenticatedContext('previous-admin', { firebase: { sign_in_provider: 'anonymous', identities: {} } }),
-    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email }),
+    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email, email_verified: true }),
     environment.authenticatedContext(stranger.uid, panelAdmin),
     environment.authenticatedContext(previousFirmaAdminUid, panelAdmin),
-    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, email_verified: false }),
     environment.authenticatedContext(panelAdminUid, { ...panelAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }),
   ]
   for (const context of denied) {
@@ -161,9 +160,8 @@ test('tylko administrator panelu może odczytywać statystyki, także po wyłąc
   const denied = [
     publicDb,
     oldPin,
-    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email }).firestore(),
+    environment.authenticatedContext(master.uid, { ...panelAdmin, email: master.email, email_verified: true }).firestore(),
     environment.authenticatedContext(previousFirmaAdminUid, panelAdmin).firestore(),
-    environment.authenticatedContext(panelAdminUid, { ...panelAdmin, email_verified: false }).firestore(),
     environment.authenticatedContext(panelAdminUid, { ...panelAdmin, firebase: { sign_in_provider: 'google.com', identities: {} } }).firestore(),
   ]
   for (const db of denied) {

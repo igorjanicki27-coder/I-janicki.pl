@@ -1,5 +1,5 @@
 import { SETTLEMENT_START_DATE } from './receivables.mjs?v=2';
-import { requirePanelUser, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=22';
+import { requirePanelUser, getSetting, setSetting, db, doc, collection, setDoc, getDoc, getDocs, deleteDoc, writeBatch } from './firebase.js?v=23';
 import {
   normalizeCompensationPayments,
   normalizeCompensationReminder,

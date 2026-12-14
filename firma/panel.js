@@ -1,4 +1,4 @@
-import { getPanelUser, logout, onPanelSessionChanged } from './auth.js?v=22';
+import { getPanelUser, logout, onPanelSessionChanged } from './auth.js?v=24';
 import { LOGIN_PATH, PUBLICATIONS_PATH, loginPath, publicationSlugFromPath, readPanelRoute } from './routes.mjs?v=6';
 
 const url = new URL(window.location.href);
@@ -59,13 +59,13 @@ if (await checkSession()) {
     });
 
     if (section === 'invoices' || section === 'my-invoices') {
-      void import('./faktury.js?v=77').then(({ startInvoicePage }) => startInvoicePage());
+      void import('./faktury.js?v=78').then(({ startInvoicePage }) => startInvoicePage());
     } else if (section === 'publications') {
-      void import('./publications.js?v=10');
+      void import('./publications.js?v=11');
     } else if (section === 'google-profiles') {
-      void import('./google-profiles.js?v=4');
+      void import('./google-profiles.js?v=5');
     } else {
-      void import('./budzet.js?v=113');
+      void import('./budzet.js?v=114');
     }
   }
 }

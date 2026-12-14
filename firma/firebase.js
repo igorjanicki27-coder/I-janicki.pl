@@ -53,11 +53,8 @@ export async function getPanelUser() {
   const user = auth.currentUser;
   if (!user || user.uid !== panelAdminUid) return null;
 
-  const { claims, signInProvider } = await getIdTokenResult(user);
+  const { signInProvider } = await getIdTokenResult(user);
   if (auth.currentUser !== user || signInProvider !== 'password') return null;
-  if (claims.email_verified !== true) {
-    throw Object.assign(new Error('Potwierdź adres e-mail konta Firebase.'), { code: 'firma/email-not-verified' });
-  }
   return user;
 }
 

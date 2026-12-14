@@ -1,6 +1,6 @@
 import { runTransaction } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js';
-import { collection, db, doc, getDoc, getDocs, requirePanelUser } from './firebase.js?v=22';
-import { loadFirmPostCollections } from './post-storage.js?v=16';
+import { collection, db, doc, getDoc, getDocs, requirePanelUser } from './firebase.js?v=23';
+import { loadFirmPostCollections } from './post-storage.js?v=17';
 import { migratePublicationTabs } from './publication-schedule.mjs';
 import { publicationSlug } from './routes.mjs?v=4';
 

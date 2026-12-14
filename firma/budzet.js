@@ -1,7 +1,7 @@
 import { buildFirmOperations, depositOperationDetails, filterFirmOperations, operationAreas } from './operations.mjs?v=2';
 import { receivables, planDeposit, correctDeposit, removeDeposit, depositEditContext, isClientDeposit, isPreviousSettlement } from './receivables.mjs?v=2';
 import { financeInvoiceGroups, financeSummary } from './finance-summary.mjs?v=2';
-import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=77';
+import { bindFinanceInvoices, handleInvoiceClick, renderInvoiceTable, restoreInvoicePreview } from './faktury.js?v=78';
 import {
   formatCurrency,
   formatDate,
@@ -14,7 +14,7 @@ import {
 import {
   flushSync,
   loadState,
-} from './storage.js?v=45';
+} from './storage.js?v=46';
 import {
   icon,
   escapeHtml,
@@ -34,7 +34,7 @@ import {
   rememberContext,
   setPanelTitle,
   appendFirmHistory,
-} from './core.js?v=63';
+} from './core.js?v=64';
 import {
   COMPENSATION_FREQUENCY_OPTIONS,
   compensationAmountCents,

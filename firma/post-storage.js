@@ -8,7 +8,7 @@ import {
   deleteDoc,
   writeBatch,
   requirePanelUser,
-} from './firebase.js?v=22';
+} from './firebase.js?v=23';
 import { normalizePostFrequency } from './post-frequency.mjs?v=1';
 import { filterDeletedPostCollections, mergeDeletedPostTabs, mergePostRecords } from './post-state.mjs?v=2';
 

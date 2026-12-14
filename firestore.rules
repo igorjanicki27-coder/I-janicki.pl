@@ -155,7 +155,6 @@ service cloud.firestore {
 
     function isPanelAdmin() {
       return isAuthenticated()
-        && request.auth.token.email_verified == true
         && request.auth.token.firebase.sign_in_provider == 'password'
         && request.auth.uid == 'niB4sSHEUwhGXSoA3h79QqXWnsT2';
     }

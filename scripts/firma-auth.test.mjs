@@ -3,60 +3,63 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { createContext, SourceTextModule, SyntheticModule } from 'node:vm';
 
-const source = await readFile(new URL('../firma/auth.js', import.meta.url), 'utf8');
+const [authSource, firebaseSource] = await Promise.all(['auth.js', 'firebase.js']
+  .map((file) => readFile(new URL(`../firma/${file}`, import.meta.url), 'utf8')));
+const administratorUid = 'niB4sSHEUwhGXSoA3h79QqXWnsT2';
 
-async function loadAuth(uid) {
-  const account = { uid, verified: false };
-  const auth = { currentUser: null };
-  const sent = [];
+async function loadAuth(uid, signInProvider = 'password') {
+  const account = { uid, email: 'kontakt@i-janicki.pl' };
+  const auth = { currentUser: null, authStateReady: async () => {} };
   const context = createContext();
-  const cloud = {
-    signInWithEmailAndPassword: async () => { auth.currentUser = account; },
-    signOut: async () => { auth.currentUser = null; },
-    sendEmailVerification: async (user) => { sent.push(user.uid); },
-    onIdTokenChanged() {},
-  };
-  const project = {
-    auth,
-    async getPanelUser() {
-      const user = auth.currentUser;
-      if (user?.uid !== 'administrator') return null;
-      if (!user.verified) throw Object.assign(new Error('Verify email'), { code: 'firma/email-not-verified' });
-      return user;
-    },
-  };
+  const app = { name: 'firma' };
+  const noop = () => {};
+  const firestoreExports = [
+    'getFirestore', 'doc', 'collection', 'getDoc', 'getDocFromServer', 'getDocs', 'getDocsFromServer',
+    'setDoc', 'deleteDoc', 'writeBatch', 'serverTimestamp',
+  ];
   const mock = (values) => new SyntheticModule(Object.keys(values), function () {
     for (const [name, value] of Object.entries(values)) this.setExport(name, value);
   }, { context });
-  const module = new SourceTextModule(source, { context });
-  await module.link((specifier) => mock(
-    specifier.startsWith('https://www.gstatic.com/firebasejs/') ? cloud : project,
-  ));
+  const firebase = new SourceTextModule(firebaseSource, { context });
+  const sdk = new Map([
+    ['firebase-app.js', mock({ getApps: () => [app], initializeApp: () => app })],
+    ['firebase-auth.js', mock({
+      browserSessionPersistence: {},
+      initializeAuth: () => auth,
+      signInWithEmailAndPassword: async () => { auth.currentUser = account; },
+      signOut: async () => { auth.currentUser = null; },
+      getIdTokenResult: async () => ({ signInProvider, claims: { email_verified: false } }),
+      onIdTokenChanged: noop,
+    })],
+    ['firebase-firestore.js', mock({
+      initializeFirestore: () => ({}),
+      ...Object.fromEntries(firestoreExports.map((name) => [name, noop])),
+    })],
+  ]);
+  const module = new SourceTextModule(authSource, { context });
+  await module.link((specifier) => specifier.startsWith('./firebase.js?')
+    ? firebase
+    : sdk.get(specifier.split('/').at(-1)));
   await module.evaluate();
-  return { ...module.namespace, account, auth, sent };
+  return { ...module.namespace, account, auth };
 }
 
-test('the unverified administrator stays signed in only for verification and sends on request', async () => {
-  const { account, auth, login, getPanelUser, sendPanelVerification, sent } = await loadAuth('administrator');
-  await assert.rejects(login('admin@example.test', 'fixture'), { code: 'firma/email-not-verified' });
-  assert.equal(auth.currentUser, account);
-  await assert.rejects(getPanelUser(), { code: 'firma/email-not-verified' });
-  assert.deepEqual(sent, []);
-
-  await sendPanelVerification();
-  assert.deepEqual(sent, ['administrator']);
-
-  account.verified = true;
+test('the allowlisted password account can sign in before email verification', async () => {
+  const { account, auth, login, getPanelUser } = await loadAuth(administratorUid);
   await login('admin@example.test', 'fixture');
+  assert.equal(auth.currentUser, account);
   assert.equal(await getPanelUser(), account);
-  await assert.rejects(sendPanelVerification(), { code: 'firma/verification-session-ended' });
-  assert.deepEqual(sent, ['administrator']);
 });
 
-test('a different account is signed out and cannot request verification from the panel', async () => {
-  const { auth, login, sendPanelVerification, sent } = await loadAuth('other-user');
-  await assert.rejects(login('other@example.test', 'fixture'), { code: 'firma/access-denied' });
+test('a different UID cannot sign in even with the contact email', async () => {
+  const { auth, login, getPanelUser } = await loadAuth('other-user');
+  await assert.rejects(login('admin@example.test', 'fixture'), { code: 'firma/access-denied' });
   assert.equal(auth.currentUser, null);
-  await assert.rejects(sendPanelVerification(), { code: 'firma/verification-session-ended' });
-  assert.deepEqual(sent, []);
+  assert.equal(await getPanelUser(), null);
+});
+
+test('an allowed UID still needs a password session', async () => {
+  const { account, auth, getPanelUser } = await loadAuth(administratorUid, 'google.com');
+  auth.currentUser = account;
+  assert.equal(await getPanelUser(), null);
 });
