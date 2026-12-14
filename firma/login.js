@@ -1,4 +1,4 @@
-import { getPanelUser, login } from './auth.js?v=22';
+import { getPanelUser, login, sendPanelVerification } from './auth.js?v=23';
 import { STATS_PATH, loginDestination } from './routes.mjs?v=6';
 
 const destination = loginDestination(new URL(window.location.href));
@@ -7,6 +7,9 @@ const { email, password } = form.elements;
 const submit = form.querySelector('button[type="submit"]');
 const submitLabel = submit.querySelector('span');
 const errorBox = document.getElementById('loginError');
+const verification = document.getElementById('loginVerification');
+const sendVerification = document.getElementById('sendVerification');
+const verificationStatus = document.getElementById('verificationStatus');
 
 if (destination === STATS_PATH) {
   document.title = 'Statystyki — logowanie';
@@ -25,11 +28,33 @@ function showError(error) {
     'auth/user-disabled': 'To konto Firebase jest zablokowane.',
     'auth/operation-not-allowed': 'Logowanie e-mailem i hasłem jest wyłączone w Firebase.',
     'firma/access-denied': 'To konto nie ma dostępu do tego panelu.',
-    'firma/email-not-verified': 'Potwierdź adres e-mail konta Firebase i spróbuj ponownie.',
+    'firma/email-not-verified': 'Potwierdź adres e-mail, aby uzyskać dostęp do panelu.',
   };
   errorBox.textContent = messages[error.code] || 'Nie udało się zalogować. Spróbuj ponownie.';
   errorBox.hidden = false;
+  verification.hidden = error.code !== 'firma/email-not-verified';
 }
+
+sendVerification.addEventListener('click', async () => {
+  if (sendVerification.disabled || verification.hidden || submit.disabled) return;
+  sendVerification.disabled = true;
+  submit.disabled = true;
+  verificationStatus.hidden = false;
+  verificationStatus.textContent = 'Wysyłanie wiadomości…';
+  try {
+    await sendPanelVerification();
+    verificationStatus.textContent = 'Wysłano link na adres konta. Otwórz go w skrzynce pocztowej, a potem zaloguj się ponownie.';
+  } catch (error) {
+    const messages = {
+      'auth/too-many-requests': 'Za dużo prób wysłania. Spróbuj ponownie później.',
+      'firma/verification-session-ended': 'Zaloguj się ponownie, aby sprawdzić status potwierdzenia.',
+    };
+    verificationStatus.textContent = messages[error.code] || 'Nie udało się wysłać linku. Spróbuj ponownie.';
+    sendVerification.disabled = false;
+  } finally {
+    submit.disabled = false;
+  }
+});
 
 form.addEventListener('submit', async (event) => {
   event.preventDefault();
@@ -41,6 +66,9 @@ form.addEventListener('submit', async (event) => {
   password.disabled = true;
   submitLabel.textContent = 'Logowanie…';
   errorBox.hidden = true;
+  verification.hidden = true;
+  verificationStatus.hidden = true;
+  sendVerification.disabled = false;
 
   try {
     await login(credentials.get('email'), credentials.get('password'));
