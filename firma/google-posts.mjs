@@ -5,12 +5,13 @@ export const postActions = {
   LEARN_MORE: 'Dowiedz się więcej', BOOK: 'Zarezerwuj', ORDER: 'Zamów',
   SHOP: 'Kup', SIGN_UP: 'Zarejestruj się', CALL: 'Zadzwoń',
 };
-export const csvColumns = [
-  'wizytowki', 'typ', 'tresc', 'publikacja', 'zdjecie_url', 'przycisk', 'przycisk_url',
+export const csvColumns = ['tresc', 'publikacja', 'zdjecie_url'];
+const supportedCsvColumns = new Set([
+  ...csvColumns, 'wizytowki', 'typ', 'przycisk', 'przycisk_url',
   'tytul', 'od', 'do', 'kod_kuponu', 'oferta_url', 'warunki',
-];
+]);
 export const importSizeLimit = 1024 * 1024;
-const importTargetLimit = 100;
+const importRowLimit = 100;
 const warsawDateTime = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Europe/Warsaw', dateStyle: 'short', timeStyle: 'medium',
 });
@@ -128,8 +129,13 @@ export function prepareGooglePost(fields, { existing, now = Date.now() } = {}) {
   }
 
   if (changed('zdjecie_url') && topicType !== 'ALERT') {
+    const videoUrls = new Set((existing?.media || []).filter((item) => item.mediaFormat === 'VIDEO')
+      .map((item) => safeWebUrl(item.sourceUrl || item.googleUrl)));
     const media = field('zdjecie_url').split(/\r?\n/).map((url) => url.trim()).filter(Boolean)
-      .map((url) => ({ sourceUrl: requireUrl(url, 'Link do zdjęcia') }));
+      .map((url) => {
+        const sourceUrl = requireUrl(url, 'Link do zdjęcia');
+        return { mediaFormat: videoUrls.has(sourceUrl) ? 'VIDEO' : 'PHOTO', sourceUrl };
+      });
     if (existing || media.length) body.media = media;
   }
 
@@ -178,8 +184,8 @@ export function prepareGooglePost(fields, { existing, now = Date.now() } = {}) {
 
 function parseCsv(input) {
   const csv = input.replace(/^\uFEFF/, '');
-  const header = csv.trimStart().split(/\r?\n/, 1)[0];
-  const delimiter = header.includes(';') ? ';' : ',';
+  const header = csv.trimStart().split(/[\r\n]/, 1)[0];
+  const delimiter = header.match(/[;,]/)?.[0] ?? null;
   const records = [];
   let record = [];
   let value = '';
@@ -230,16 +236,19 @@ function parseCsv(input) {
   return records;
 }
 
-export function preparePostImport(csv, locations, now = Date.now()) {
+export function preparePostImport(csv, location, now = Date.now()) {
+  if (!location?.id) throw new Error('Wybierz wizytówkę do importu.');
   const [header, ...rows] = parseCsv(csv);
   if (!header || !rows.length) throw new Error('Plik CSV musi zawierać nagłówek i co najmniej jeden wpis.');
   const columns = header.record.map((name) => name.toLowerCase());
-  if (!['wizytowki', 'tresc'].every((name) => columns.includes(name))
+  if (!columns.includes('tresc')
     || new Set(columns).size !== columns.length
-    || columns.some((name) => !csvColumns.includes(name))) {
-    throw new Error('Niepoprawny nagłówek CSV. Pobierz wzór z panelu. Obowiązkowe kolumny to wizytowki i tresc.');
+    || columns.some((name) => !supportedCsvColumns.has(name))) {
+    throw new Error('Niepoprawny nagłówek CSV. Pobierz wzór z panelu. Obowiązkowa kolumna to tresc.');
   }
-  const byId = new Map(locations.map((location) => [location.id, location]));
+  if (rows.length > importRowLimit) {
+    throw new Error(`Jeden import może zawierać maksymalnie ${importRowLimit} wpisów.`);
+  }
   const entries = [];
   const errors = [];
   const seen = new Set();
@@ -248,22 +257,17 @@ export function preparePostImport(csv, locations, now = Date.now()) {
     try {
       if (record.length !== columns.length) throw new Error('Liczba pól nie zgadza się z nagłówkiem.');
       const fields = Object.fromEntries(columns.map((column, i) => [column, record[i]]));
-      const ids = [...new Set(fields.wizytowki.split('|').map((id) => id.trim()))];
-      if (ids.some((id) => !byId.has(id))) {
-        throw new Error(`Niedostępna wizytówka (${ids.filter((id) => !byId.has(id)).join(', ') || 'brak ID'}).`);
+      if (fields.wizytowki && fields.wizytowki.split('|').some((id) => id.trim() !== location.id)) {
+        throw new Error('Ten wiersz wskazuje inną wizytówkę. Przenieś go do osobnego pliku i wybierz właściwą wizytówkę.');
       }
       const body = prepareGooglePost(fields, { now });
-      const keys = ids.map((id) => JSON.stringify([id, body]));
-      if (keys.some((key) => seen.has(key))) throw new Error('Ten sam wpis dla tej wizytówki występuje już w pliku.');
-      keys.forEach((key) => seen.add(key));
-      for (const id of ids) entries.push({ line, location: byId.get(id), body, status: 'ready' });
-      if (entries.length > importTargetLimit) break;
+      const key = JSON.stringify(body);
+      if (seen.has(key)) throw new Error('Ten sam wpis występuje już w pliku.');
+      seen.add(key);
+      entries.push({ line, body, status: 'ready' });
     } catch (error) {
       errors.push({ line, message: error.message });
     }
-  }
-  if (entries.length > importTargetLimit || rows.length > importTargetLimit) {
-    throw new Error(`Jeden import może zawierać maksymalnie ${importTargetLimit} publikacji, licząc każdą wizytówkę osobno.`);
   }
   return { entries, errors };
 }

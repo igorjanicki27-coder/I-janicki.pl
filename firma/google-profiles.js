@@ -2,7 +2,7 @@ import { escapeHtml as esc, icon, labeledInput, updateTopbar } from './core.js?v
 import { businessScope, googleProfileApi } from './google-profile-api.mjs?v=1';
 import {
   csvColumns, fieldsFromPost, importSizeLimit, postActions, postTypes, prepareGooglePost, preparePostImport, safeWebUrl,
-} from './google-posts.mjs?v=1';
+} from './google-posts.mjs?v=2';
 
 const root = document.getElementById('app');
 const dialog = document.createElement('dialog');
@@ -40,7 +40,7 @@ let selectedId;
 let section = 'posts';
 let data = { items: [] };
 let listRequest = 0;
-let onlyUnanswered = false;
+let onlyUnanswered = true;
 let notice;
 let batch;
 let importing = false;
@@ -115,10 +115,10 @@ function renderWorkspace() {
   }
   return `
     <div class="section-band google-workspace-bar">
-      ${section === 'import' ? '' : `<label class="field"><span>Wizytówka</span>
-        <select id="google-location">${locations.map((location) =>
+      <label class="field"><span>Wizytówka</span>
+        <select id="google-location" ${importing || readingFile ? 'disabled' : ''}>${locations.map((location) =>
           `<option value="${esc(location.id)}" ${location.id === selectedId ? 'selected' : ''}>${esc(locationName(location))}</option>`).join('')}</select>
-      </label>`}
+      </label>
       <nav class="tab-row" aria-label="Wizytówki Google">${Object.entries(sections).map(([key, label]) => `
         <button type="button" class="tab-button ${key === section ? 'is-active' : ''}" data-google-action="show-${key}"
           aria-pressed="${key === section}" ${importing ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
@@ -146,12 +146,23 @@ function renderPost(post, index) {
       <span class="google-meta">${[postStates[post.state], date].filter(Boolean).map(esc).join(' · ')}</span>
     </div>
     ${post.summary ? `<p class="google-content">${esc(post.summary)}</p>` : ''}
+    ${renderPhotoPreviews(post.media)}
     <div class="google-actions">
       ${actionButton('edit-post', 'Edytuj', { index })}
       ${actionButton('delete-post', 'Usuń', { index })}
       ${link ? `<a class="ghost-button compact-button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">Zobacz w Google</a>` : ''}
     </div>
   </article>`;
+}
+
+function renderPhotoPreviews(media = []) {
+  const urls = media.filter(({ mediaFormat }) => mediaFormat !== 'VIDEO')
+    .map(({ thumbnailUrl, googleUrl, sourceUrl }) => safeWebUrl(thumbnailUrl || googleUrl || sourceUrl))
+    .filter(Boolean);
+  if (!urls.length) return '';
+  return `<div class="google-photos">${urls.map((url, index) =>
+    `<img src="${esc(url)}" alt="Grafika wpisu ${index + 1}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
+  ).join('')}</div>`;
 }
 
 function renderReview(review, index) {
@@ -212,6 +223,7 @@ function renderImportStatus(entry) {
 
 function renderImport() {
   const pending = batch?.entries.filter(importPending).length ?? 0;
+  const selectedBatch = batch?.location.id === selectedId;
   return `<section class="section-band google-import" aria-labelledby="google-import-title">
     <div class="google-list-head"><h2 id="google-import-title">Import CSV</h2>
       <div class="google-actions">
@@ -219,13 +231,16 @@ function renderImport() {
         ${actionButton('prompt', 'Skopiuj instrukcję dla ChatGPT', { disabled: !locations.length || importing })}
       </div>
     </div>
-    <p class="table-note">Każdy wiersz może wskazywać kilka wizytówek. Puste pole <code>publikacja</code> oznacza wysyłkę od razu. Godziny bez przesunięcia UTC są interpretowane w strefie Europe/Warsaw.</p>
+    <p class="table-note">Wybierz wizytówkę powyżej. Cały plik trafi do tej firmy. Puste pole <code>publikacja</code> oznacza publikację od razu.</p>
     <label class="field"><span>Wybierz plik CSV (UTF-8)</span><input id="google-csv" type="file" accept=".csv,text/csv"
       ${importing || readingFile || !accessToken || !locations.length ? 'disabled' : ''}></label>
     ${readingFile ? statusBox('Sprawdzanie pliku…') : ''}
     ${batch ? `
       <div class="google-list-head google-batch-head">
-        <h3>${esc(batch.name)} · Liczba publikacji: ${batch.entries.length}</h3>
+        <div>
+          <h3>${esc(batch.name)} · Liczba wpisów: ${batch.entries.length}</h3>
+          <p class="google-meta">Wizytówka: <strong>${esc(locationName(batch.location))}</strong></p>
+        </div>
         ${actionButton('clear-batch', 'Wyczyść podgląd', { disabled: importing || readingFile })}
       </div>
       ${batch.errors.length ? `<div class="google-message is-error" role="alert">
@@ -234,16 +249,16 @@ function renderImport() {
       </div>` : ''}
       ${batch.entries.length ? `<ol class="google-import-preview">${batch.entries.map((entry, index) => `
         <li class="google-import-row">
-          <div class="google-entry-head"><strong>${esc(locationName(entry.location))}</strong><span class="google-meta">Wiersz ${entry.line}</span></div>
-          <p class="google-meta">${postTypes[entry.body.topicType]} · ${entry.body.scheduledTime ? esc(formattedDate(entry.body.scheduledTime)) + ' (Warszawa)' : 'Od razu'}</p>
+          <p class="google-meta">Wiersz ${entry.line} · ${postTypes[entry.body.topicType]} · ${entry.body.scheduledTime ? esc(formattedDate(entry.body.scheduledTime)) + ' (Warszawa)' : 'Od razu'}</p>
           ${entry.body.event ? `<strong>${esc(entry.body.event.title)}</strong>` : ''}
           <p class="google-content">${esc(entry.body.summary)}</p>
+          ${renderPhotoPreviews(entry.body.media)}
           ${renderImportDetails(entry.body)}
           <div id="google-import-status-${index}">${renderImportStatus(entry)}</div>
         </li>`).join('')}</ol>` : ''}
       <div class="google-actions">
         ${actionButton('submit-batch', importing ? 'Wysyłanie do Google…' : `Potwierdź i wyślij (${pending})`, {
-          primary: true, disabled: importing || readingFile || !accessToken || !pending || batch.errors.length > 0,
+          primary: true, disabled: importing || readingFile || !accessToken || !selectedBatch || !pending || batch.errors.length > 0,
         })}
         <span id="google-import-progress" role="status">${importing ? 'Przesyłanie wpisów do Google' : ''}</span>
       </div>` : ''}
@@ -319,7 +334,11 @@ function showPostForm(location, post) {
         ${labeledInput({ name: 'przycisk_url', label: 'Link przycisku', type: 'url', value: values.przycisk_url })}
       </div>
     </div>
-    ${post?.topicType === 'ALERT' ? '' : textArea('zdjecie_url', 'Publiczne adresy zdjęć (po jednym w wierszu)', values.zdjecie_url)}
+    ${post?.topicType === 'ALERT' ? '' : `
+      ${textArea('zdjecie_url', 'Adresy zdjęć (po jednym w wierszu)', values.zdjecie_url)}
+      <p class="table-note">Wklej bezpośredni adres zdjęcia dostępny bez logowania.</p>
+      ${renderPhotoPreviews(post?.media)}
+    `}
   </div>`, post ? 'Zapisz w Google' : 'Wyślij do Google', async (fields) => {
     if (fields.przycisk !== undefined && fields.przycisk !== values.przycisk) {
       fields.przycisk_url ??= '';
@@ -456,12 +475,9 @@ async function loadLocations() {
     ({ locations, warnings } = await api.locations());
     selectedId = locations.some(({ id }) => id === selectedId) ? selectedId : locations[0]?.id;
     if (batch) {
-      const byId = new Map(locations.map((location) => [location.id, location]));
-      const unavailable = new Set(batch.entries.filter(importPending).filter(({ location }) => !byId.has(location.id)).map(({ location }) => location.id));
-      for (const id of unavailable) batch.errors.push({ message: `Brak dostępu do wizytówki ${id}. Wczytaj plik ponownie po połączeniu właściwego konta.` });
-      for (const entry of batch.entries.filter(importPending)) {
-        entry.location = byId.get(entry.location.id) || entry.location;
-      }
+      const location = locations.find(({ id }) => id === batch.location.id);
+      if (location) batch.location = location;
+      else notice = { text: 'Połączone konto Google nie ma dostępu do wizytówki wskazanej w podglądzie.', bad: true };
     }
     connecting = false;
     await loadList();
@@ -544,7 +560,7 @@ async function loadList(more = false) {
 }
 
 function downloadTemplate() {
-  const row = { wizytowki: selectedId, typ: 'STANDARD', tresc: 'Zastąp ten tekst treścią wpisu.' };
+  const row = { tresc: 'Zastąp ten tekst treścią wpisu.' };
   const content = [csvColumns.join(';'), csvColumns.map((column) => row[column] || '').join(';')].join('\r\n');
   const url = URL.createObjectURL(new Blob(['\uFEFF', content, '\r\n'], { type: 'text/csv;charset=utf-8' }));
   const link = document.createElement('a');
@@ -555,13 +571,11 @@ function downloadTemplate() {
 }
 
 function chatGptPrompt() {
-  return `Utwórz plik CSV w UTF-8 z wpisami do Profilu Firmy w Google. Użyj separatora średnik i tego nagłówka:
+  return `Utwórz plik CSV w UTF-8 z aktualnościami do jednej wizytówki Google. Użyj średnika jako separatora i dokładnie tego nagłówka:
 ${csvColumns.join(';')}
-W każdym wierszu podaj w polu wizytowki jedno lub kilka poniższych ID oddzielonych znakiem |. Nie formatuj ID jako liczb. Wygeneruj treść w języku polskim, maksymalnie 1500 znaków. Otaczaj cudzysłowami wartości z separatorami lub przejściami do nowej linii, a wewnętrzne cudzysłowy zapisuj podwójnie.
-Typy to STANDARD (aktualność), EVENT (wydarzenie), OFFER (oferta). Dla EVENT i OFFER podaj tytul, od i do. Daty od/do zapisz jako RRRR-MM-DDTHH:MM w czasie lokalnym wizytówki. Pole publikacja zostaw puste dla publikacji od razu lub użyj RRRR-MM-DDTHH:MM w czasie Warszawy. Pole zdjecie_url przyjmuje publiczny adres zdjęcia. Nie wymyślaj adresów ani terminów.
-Dozwolone przyciski: ${Object.keys(postActions).join(', ')}. CALL nie przyjmuje adresu. W OFFER użyj oferta_url zamiast przycisku. Puste pola zapisz jako puste komórki.
-Dostępne wizytówki:
-${locations.map((location) => `- ${location.id} — ${locationName(location)}`).join('\n')}
+Każdy wiersz to jeden wpis. Treść po polsku może mieć maksymalnie 1500 znaków. Otocz cudzysłowami pola ze średnikami lub nowymi liniami, a cudzysłowy w treści zapisz podwójnie.
+Pole publikacja jest opcjonalne. Podaj termin jako RRRR-MM-DDTHH:MM w czasie Warszawy albo zostaw pole puste dla publikacji od razu.
+Pole zdjecie_url jest opcjonalne. Użyj bezpośredniego, publicznego adresu zdjęcia z materiałów. Brakujący termin lub adres pozostaw pusty.
 Przygotuj wpisy według poniższych materiałów i wskazówek:
 `;
 }
@@ -578,11 +592,13 @@ async function copyPrompt() {
   }
 }
 
-function importKey(entry) {
-  return JSON.stringify([entry.location.id, entry.body]);
+function importKey(location, entry) {
+  return JSON.stringify([location.id, entry.body]);
 }
 
 async function readFile(file) {
+  const location = locations.find(({ id }) => id === selectedId);
+  if (!location || !accessToken || readingFile || importing) return;
   readingFile = true;
   batch = undefined;
   notice = null;
@@ -590,13 +606,13 @@ async function readFile(file) {
   try {
     if (file.size > importSizeLimit) throw new Error('Plik CSV może mieć najwyżej 1 MB.');
     const csv = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer());
-    if (!accessToken) return;
-    const parsed = preparePostImport(csv, locations);
-    batch = { name: file.name, ...parsed };
-    for (const entry of batch.entries) Object.assign(entry, submittedEntries.get(importKey(entry)));
+    if (!accessToken || selectedId !== location.id) return;
+    const parsed = preparePostImport(csv, location);
+    batch = { name: file.name, location, ...parsed };
+    for (const entry of batch.entries) Object.assign(entry, submittedEntries.get(importKey(location, entry)));
   } catch (error) {
     const message = error instanceof TypeError ? 'Zapisz plik CSV w kodowaniu UTF-8.' : error.message;
-    batch = { name: file.name, entries: [], errors: [{ message }] };
+    batch = { name: file.name, location, entries: [], errors: [{ message }] };
   } finally {
     readingFile = false;
     render();
@@ -605,6 +621,8 @@ async function readFile(file) {
 
 async function sendBatch() {
   if (importing || readingFile || !accessToken || !batch || batch.errors.length) return;
+  const { location } = batch;
+  if (location.id !== selectedId) return;
   const pending = batch.entries.filter(importPending);
   if (!pending.length) return;
   importing = true;
@@ -633,10 +651,10 @@ async function sendBatch() {
         continue;
       }
       try {
-        const post = await api.createPost(entry.location, entry.body);
+        const post = await api.createPost(location, entry.body);
         entry.status = 'sent';
         entry.googleState = post.state;
-        submittedEntries.set(importKey(entry), { status: entry.status, googleState: entry.googleState });
+        submittedEntries.set(importKey(location, entry), { status: entry.status, googleState: entry.googleState });
       } catch (error) {
         if (error.status === 401) {
           entry.status = 'ready';
@@ -645,7 +663,7 @@ async function sendBatch() {
         }
         entry.status = error.uncertain ? 'uncertain' : 'failed';
         entry.error = error.uncertain ? 'Brak potwierdzenia. Sprawdź listę wpisów w Google przed ponowną publikacją.' : error.message;
-        if (error.uncertain) submittedEntries.set(importKey(entry), { status: entry.status, error: entry.error });
+        if (error.uncertain) submittedEntries.set(importKey(location, entry), { status: entry.status, error: entry.error });
         if (error.uncertain || error.status === 429) break;
       }
       processed++;
@@ -671,9 +689,15 @@ async function sendBatch() {
 root.addEventListener('change', (event) => {
   const input = event.target;
   if (input.id === 'google-location') {
+    if (importing || readingFile) return;
     selectedId = input.value;
     notice = null;
+    if (batch && selectedId !== batch.location.id) {
+      batch = undefined;
+      if (section === 'import') notice = { text: 'Wybrano inną wizytówkę. Wczytaj plik dla tej firmy.' };
+    }
     void loadList();
+    if (section === 'import') document.getElementById('google-location')?.focus();
   } else if (input.id === 'google-unanswered') {
     onlyUnanswered = input.checked;
     render();

@@ -6,22 +6,36 @@ import { googleProfileApi } from '../firma/google-profile-api.mjs';
 const locations = [{ id: '98765432109876543210', accountId: '4' }, { id: '22', accountId: '3' }];
 const now = Date.parse('2026-12-01T10:00:00Z');
 
-test('CSV preserves text, leading digits, target profiles and individual publication dates', () => {
-  const csv = '\uFEFFwizytowki;typ;tresc;publikacja;przycisk\r\n'
-    + '98765432109876543210|22;STANDARD;"Nowość; ""duża""\nDostępna od dziś";2026-12-15T17:00;CALL\r\n'
-    + '22;STANDARD;Aktualność;;\r\n';
-  const { entries, errors } = preparePostImport(csv, locations, now);
+test('CSV for a selected profile preserves text and individual publication dates without an ID column', () => {
+  const csv = '\uFEFFtresc;publikacja;zdjecie_url\r\n'
+    + '"Nowość; ""duża""\nDostępna od dziś";2026-12-15T17:00;\r\n'
+    + 'Aktualność;;\r\n';
+  const { entries, errors } = preparePostImport(csv, locations[0], now);
   assert.deepEqual(errors, []);
-  assert.deepEqual(entries.map(({ location, line }) => [location.id, line]), [
-    ['98765432109876543210', 2], ['22', 2], ['22', 4],
-  ]);
+  assert.deepEqual(entries.map(({ line }) => line), [2, 4]);
   assert.deepEqual(entries[0].body, {
     summary: 'Nowość; "duża"\nDostępna od dziś',
     topicType: 'STANDARD', languageCode: 'pl',
     scheduledTime: '2026-12-15T16:00:00.000Z',
-    callToAction: { actionType: 'CALL' },
   });
-  assert.equal(entries[2].body.scheduledTime, undefined);
+  assert.equal(entries[1].body.scheduledTime, undefined);
+});
+
+test('a one-column CSV accepts plain text with commas and semicolons', () => {
+  const csv = 'tresc\nNowość, dostępna od dziś; zapraszamy!\n';
+  const { entries, errors } = preparePostImport(csv, locations[0], now);
+  assert.deepEqual(errors, []);
+  assert.equal(entries[0].body.summary, 'Nowość, dostępna od dziś; zapraszamy!');
+  assert.throws(() => preparePostImport(csv, null, now), /Wybierz wizytówkę/);
+});
+
+test('legacy CSV rows must agree with the selected profile before publication', () => {
+  const csv = 'wizytowki;tresc\n22;Dla tej wizytówki\n22|98765432109876543210;Dla obu\n'
+    + '98765432109876543210;Dla innej\n';
+  const { entries, errors } = preparePostImport(csv, locations[1], now);
+  assert.deepEqual(entries.map(({ line }) => line), [2]);
+  assert.deepEqual(errors.map(({ line }) => line), [3, 4]);
+  assert.ok(errors.every(({ message }) => /wskazuje inną wizytówkę/.test(message)));
 });
 
 test('CSV flags ambiguous rows, unknown destinations, exact duplicates and unsafe links', () => {
@@ -34,10 +48,22 @@ test('CSV flags ambiguous rows, unknown destinations, exact duplicates and unsaf
     '22,Za późno,2026-11-30T09:00,',
     '22,Za dużo,pól,w tej,kolumnie',
   ].join('\n');
-  const { entries, errors } = preparePostImport(csv, locations, now);
+  const { entries, errors } = preparePostImport(csv, locations[1], now);
   assert.equal(entries.length, 1);
   assert.deepEqual(errors.map(({ line }) => line), [3, 4, 5, 6, 7]);
-  assert.throws(() => preparePostImport('wizytowki;tresc\n22;"bez zamknięcia', locations, now), /niedomknięty/);
+  assert.throws(() => preparePostImport('wizytowki;tresc\n22;"bez zamknięcia', locations[1], now), /niedomknięty/);
+});
+
+test('public image URLs are sent to Google as photos for both manual posts and CSV', () => {
+  const sourceUrl = 'https://example.com/grafika.png';
+  const media = [{ mediaFormat: 'PHOTO', sourceUrl }];
+  const fields = { tresc: 'Aktualność', zdjecie_url: sourceUrl };
+  assert.deepEqual(prepareGooglePost(fields).media, media);
+  const { entries, errors } = preparePostImport(
+    `tresc;zdjecie_url\n${fields.tresc};${sourceUrl}`, locations[1], now,
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(entries[0].body.media, media);
 });
 
 test('Warsaw publication times handle seasonal and explicitly disambiguated offsets', () => {

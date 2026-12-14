@@ -63,7 +63,7 @@ if (await checkSession()) {
     } else if (section === 'publications') {
       void import('./publications.js?v=11');
     } else if (section === 'google-profiles') {
-      void import('./google-profiles.js?v=5');
+      void import('./google-profiles.js?v=6');
     } else {
       void import('./budzet.js?v=114');
     }
