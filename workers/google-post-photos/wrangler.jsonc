@@ -1,0 +1,23 @@
+{
+  "name": "i-janicki-google-photos",
+  "main": "index.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "PANEL_ORIGIN": "https://i-janicki.pl",
+    "PANEL_ADMIN_UID": "niB4sSHEUwhGXSoA3h79QqXWnsT2",
+    "FIREBASE_PROJECT_ID": "i-janicki",
+    "FIREBASE_WEB_API_KEY": "AIzaSyDnBGZh-HSHx2gqFm78S7p86coHk25u0xc"
+  },
+  "durable_objects": {
+    "bindings": [
+      { "name": "POST_PHOTOS", "class_name": "PostPhotoStorage" },
+      { "name": "PHOTO_LIBRARIES", "class_name": "PhotoLibrary" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["PostPhotoStorage"] },
+    { "tag": "v2", "new_sqlite_classes": ["PhotoLibrary"] }
+  ]
+}

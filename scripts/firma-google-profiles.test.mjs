@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { googlePublishTime, prepareGooglePost, preparePostImport } from '../firma/google-posts.mjs';
+import {
+  googlePublishTime, photoFileKey, prepareGooglePost, preparePostImport,
+} from '../firma/google-posts.mjs';
 import { googleProfileApi } from '../firma/google-profile-api.mjs';
 
 const locations = [{ id: '98765432109876543210', accountId: '4' }, { id: '22', accountId: '3' }];
@@ -64,6 +66,26 @@ test('public image URLs are sent to Google as photos for both manual posts and C
   );
   assert.deepEqual(errors, []);
   assert.deepEqual(entries[0].body.media, media);
+});
+
+test('CSV accepts an optional photo file name or URL and detects duplicate file references', () => {
+  const { entries, errors } = preparePostImport([
+    'tresc;publikacja;zdjecie',
+    'Nowość;2027-01-15T10:00;Świeża dostawa.webp',
+    'Nowość;2027-01-15T10:00;' + 'ŚWIEŻA DOSTAWA.WEBP'.normalize('NFD'),
+    'Nowość;2027-01-15T10:00;inne.jpg',
+    'Dostawa;;https://example.com/zdjecie.png',
+    'Brak grafiki;;',
+    'Podfolder;;../obrazki/zdjecie.jpg',
+    'Niebezpieczny adres;;javascript:alert(1)',
+  ].join('\n'), locations[0], now);
+  assert.deepEqual(entries.map(({ line }) => line), [2, 4, 5, 6]);
+  assert.deepEqual(errors.map(({ line }) => line), [3, 7, 8]);
+  assert.equal(photoFileKey(entries[0].photoName), 'świeża dostawa.webp');
+  assert.equal(entries[0].body.media, undefined);
+  assert.equal(entries[0].body.scheduledTime, '2027-01-15T09:00:00.000Z');
+  assert.deepEqual(entries[2].body.media, [{ mediaFormat: 'PHOTO', sourceUrl: 'https://example.com/zdjecie.png' }]);
+  assert.equal(entries[3].photoName, undefined);
 });
 
 test('Warsaw publication times handle seasonal and explicitly disambiguated offsets', () => {

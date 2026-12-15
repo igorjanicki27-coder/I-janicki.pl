@@ -1,8 +1,13 @@
 import { escapeHtml as esc, icon, labeledInput, updateTopbar } from './core.js?v=64';
 import { businessScope, googleProfileApi } from './google-profile-api.mjs?v=1';
 import {
-  csvColumns, fieldsFromPost, importSizeLimit, postActions, postTypes, prepareGooglePost, preparePostImport, safeWebUrl,
-} from './google-posts.mjs?v=2';
+  csvColumns, fieldsFromPost, importSizeLimit, photoFileKey,
+  postActions, postTypes, prepareGooglePost, preparePostImport, safeWebUrl,
+} from './google-posts.mjs?v=5';
+import {
+  deletePhotoPack, listPhotoPacks, maxPackPhotos, photoAccept, previewLibraryPhoto, publishLibraryPhoto,
+  uploadPhotoPack, uploadPostPhoto, validatePhotoFile,
+} from './google-post-images.mjs?v=3';
 
 const root = document.getElementById('app');
 const dialog = document.createElement('dialog');
@@ -15,7 +20,7 @@ const clientIdPattern = /^[a-z\d][a-z\d-]*\.apps\.googleusercontent\.com$/i;
 const productionOrigin = 'https://i-janicki.pl';
 const productionClientId = '523870954948-t8r5bvtqmsflgvdc32pivoacf3mgko6k.apps.googleusercontent.com';
 const settingsUrl = 'https://console.cloud.google.com/auth/clients?project=project-27801844-7e29-49ef-af6';
-const sections = { posts: 'Wpisy', reviews: 'Opinie', import: 'Import CSV' };
+const sections = { posts: 'Wpisy', reviews: 'Opinie', photos: 'Zdjęcia', import: 'Import CSV' };
 const postStates = {
   LIVE: 'Opublikowany', PROCESSING: 'W przetwarzaniu', REJECTED: 'Odrzucony',
   SCHEDULED: 'Zaplanowany', RECURRING: 'Cykliczny',
@@ -39,6 +44,7 @@ let warnings = [];
 let selectedId;
 let section = 'posts';
 let data = { items: [] };
+let photoLibrary;
 let listRequest = 0;
 let onlyUnanswered = true;
 let notice;
@@ -47,6 +53,8 @@ let importing = false;
 let readingFile = false;
 let saving = false;
 let submitDialog;
+let dialogPhotos = [];
+let dialogPreviewUrl = '';
 const submittedEntries = new Map();
 const api = googleProfileApi(() => Date.now() < expiresAt ? accessToken : '');
 
@@ -123,7 +131,7 @@ function renderWorkspace() {
         <button type="button" class="tab-button ${key === section ? 'is-active' : ''}" data-google-action="show-${key}"
           aria-pressed="${key === section}" ${importing ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
     </div>
-    ${section === 'import' ? renderImport() : renderList()}`;
+    ${section === 'photos' ? renderLibrary() : section === 'import' ? renderImport() : renderList()}`;
 }
 
 function render() {
@@ -163,6 +171,47 @@ function renderPhotoPreviews(media = []) {
   return `<div class="google-photos">${urls.map((url, index) =>
     `<img src="${esc(url)}" alt="Grafika wpisu ${index + 1}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`
   ).join('')}</div>`;
+}
+
+function localPhoto(file) {
+  return { file, preview: URL.createObjectURL(file) };
+}
+
+function renderLocalPhoto({ file, preview }) {
+  return `<figure class="google-local-photo">
+    <img src="${esc(preview)}" alt="" loading="lazy" decoding="async">
+    <figcaption>${esc(file.name)}</figcaption>
+  </figure>`;
+}
+
+function clearBatchPreview() {
+  batch = undefined;
+}
+
+function renderLibrary() {
+  const { loading, error, packs = [] } = photoLibrary || {};
+  return `<section class="section-band google-import" aria-labelledby="google-library-title">
+    <div class="google-list-head"><h2 id="google-library-title">Paczki zdjęć</h2>
+      <div class="google-actions">
+        ${actionButton('refresh-list', 'Odśwież', { disabled: loading })}
+        ${actionButton('add-photo-pack', 'Dodaj paczkę', { primary: true, disabled: loading || Boolean(error) })}
+      </div>
+    </div>
+    <p class="table-note">Zdjęcia z tej biblioteki możesz wskazywać w CSV po nazwie pliku.</p>
+    ${loading ? statusBox('Wczytywanie paczek…') : ''}
+    ${error ? statusBox(error, true) : ''}
+    ${!loading && !error && !packs.length ? '<p class="google-meta">Ta wizytówka nie ma jeszcze paczek zdjęć.</p>' : ''}
+    ${packs.map((pack, index) => `<article class="google-import-row">
+      <div class="google-entry-head">
+        <h3>${esc(pack.name)}</h3>
+        ${actionButton('delete-photo-pack', 'Usuń paczkę', { index })}
+      </div>
+      <details class="google-photo-links">
+        <summary>Pliki (${pack.photos.length})</summary>
+        <ul class="google-pack-files">${pack.photos.map(({ name }) => `<li>${esc(name)}</li>`).join('')}</ul>
+      </details>
+    </article>`).join('')}
+  </section>`;
 }
 
 function renderReview(review, index) {
@@ -213,6 +262,16 @@ function importPending(entry) {
   return entry.status === 'ready' || entry.status === 'failed';
 }
 
+function expectedImportPhotos() {
+  return new Set(batch?.entries.filter((entry) => importPending(entry) && entry.photoName)
+    .map(({ photoName }) => photoFileKey(photoName)));
+}
+
+function importPhoto(name) {
+  if (!name || photoLibrary?.id !== batch?.location.id) return;
+  return photoLibrary?.photos.get(photoFileKey(name));
+}
+
 function renderImportStatus(entry) {
   const labels = {
     ready: 'Do wysłania', sent: postStates[entry.googleState] || 'Przyjęty przez Google',
@@ -223,6 +282,8 @@ function renderImportStatus(entry) {
 
 function renderImport() {
   const pending = batch?.entries.filter(importPending).length ?? 0;
+  const expected = expectedImportPhotos();
+  const missing = [...expected].filter((key) => !importPhoto(key)).length;
   const selectedBatch = batch?.location.id === selectedId;
   return `<section class="section-band google-import" aria-labelledby="google-import-title">
     <div class="google-list-head"><h2 id="google-import-title">Import CSV</h2>
@@ -232,6 +293,7 @@ function renderImport() {
       </div>
     </div>
     <p class="table-note">Wybierz wizytówkę powyżej. Cały plik trafi do tej firmy. Puste pole <code>publikacja</code> oznacza publikację od razu.</p>
+    <p class="table-note">W kolumnie <code>zdjecie</code> wpisz nazwę pliku z zakładki „Zdjęcia” tej firmy, np. <code>elmet-01.webp</code>. Puste pole oznacza wpis bez zdjęcia.</p>
     <label class="field"><span>Wybierz plik CSV (UTF-8)</span><input id="google-csv" type="file" accept=".csv,text/csv"
       ${importing || readingFile || !accessToken || !locations.length ? 'disabled' : ''}></label>
     ${readingFile ? statusBox('Sprawdzanie pliku…') : ''}
@@ -247,22 +309,43 @@ function renderImport() {
         <strong>Popraw plik i wczytaj go ponownie.</strong>
         <ul>${batch.errors.map(({ line, message }) => `<li>${line ? `Wiersz ${line} · ` : ''}${esc(message)}</li>`).join('')}</ul>
       </div>` : ''}
+      ${expected.size ? `
+        ${photoLibrary?.loading ? statusBox('Sprawdzanie biblioteki zdjęć…') : ''}
+        ${photoLibrary?.error ? statusBox(photoLibrary.error, true) : ''}
+        ${!photoLibrary?.loading ? statusBox(`Dopasowane zdjęcia z biblioteki: ${expected.size - missing} z ${expected.size}.`) : ''}
+        ${missing && accessToken && !photoLibrary?.loading ? `<div class="google-actions">
+          ${actionButton('show-photos', 'Otwórz bibliotekę zdjęć', { disabled: importing })}
+          ${actionButton('refresh-list', 'Sprawdź ponownie', { disabled: importing })}
+        </div>` : ''}
+      ` : ''}
       ${batch.entries.length ? `<ol class="google-import-preview">${batch.entries.map((entry, index) => `
         <li class="google-import-row">
           <p class="google-meta">Wiersz ${entry.line} · ${postTypes[entry.body.topicType]} · ${entry.body.scheduledTime ? esc(formattedDate(entry.body.scheduledTime)) + ' (Warszawa)' : 'Od razu'}</p>
           ${entry.body.event ? `<strong>${esc(entry.body.event.title)}</strong>` : ''}
           <p class="google-content">${esc(entry.body.summary)}</p>
           ${renderPhotoPreviews(entry.body.media)}
+          ${renderImportPhoto(entry, index)}
           ${renderImportDetails(entry.body)}
           <div id="google-import-status-${index}">${renderImportStatus(entry)}</div>
         </li>`).join('')}</ol>` : ''}
       <div class="google-actions">
         ${actionButton('submit-batch', importing ? 'Wysyłanie do Google…' : `Potwierdź i wyślij (${pending})`, {
-          primary: true, disabled: importing || readingFile || !accessToken || !selectedBatch || !pending || batch.errors.length > 0,
+          primary: true, disabled: importing || readingFile || !accessToken || !selectedBatch || !pending || missing > 0 || batch.errors.length > 0,
         })}
         <span id="google-import-progress" role="status">${importing ? 'Przesyłanie wpisów do Google' : ''}</span>
       </div>` : ''}
   </section>`;
+}
+
+function renderImportPhoto(entry, index) {
+  if (!entry.photoName) return '';
+  const photo = importPhoto(entry.photoName);
+  if (photo) return `<div class="google-actions">
+    <span class="google-meta google-photo-reference">${esc(photo.name)} · ${esc(photo.packName)}</span>
+    ${actionButton('preview-import-photo', 'Pokaż zdjęcie', { index, disabled: importing })}
+  </div>`;
+  const issue = importPending(entry) && !photoLibrary?.loading ? 'Brakuje w bibliotece' : 'Zdjęcie';
+  return `<p class="google-meta google-photo-reference">${esc(issue)} · ${esc(entry.photoName)}</p>`;
 }
 
 function renderImportDetails(body) {
@@ -303,6 +386,41 @@ function showDialog(title, body, submitLabel, onSubmit, { dangerous = false } = 
   dialog.showModal();
 }
 
+function showPhotoPackForm(location) {
+  showDialog('Dodaj paczkę zdjęć', `<div class="google-form">
+    <p class="table-note">${esc(locationName(location))}</p>
+    ${labeledInput({ name: 'packName', label: 'Nazwa paczki', required: true })}
+    <label class="field"><span>Wybierz zdjęcia z komputera</span>
+      <input id="google-pack-files" type="file" accept="${photoAccept}" required multiple>
+    </label>
+    <p class="table-note">JPG, PNG lub WebP · do ${maxPackPhotos} zdjęć, maksymalnie 15 MB na plik</p>
+    <p class="google-meta" id="google-post-photo-progress" role="status" hidden></p>
+  </div>`, 'Zapisz paczkę', async ({ packName }) => {
+    const files = Array.from(dialog.querySelector('#google-pack-files').files);
+    const progress = dialog.querySelector('#google-post-photo-progress');
+    progress.hidden = false;
+    await uploadPhotoPack(location, packName.trim(), files, (message) => { progress.textContent = message; });
+    notice = { text: `Zapisano paczkę „${packName.trim()}”.` };
+  });
+  dialog.querySelector('[name="packName"]').maxLength = 120;
+}
+
+async function showLibraryPhoto(location, photo) {
+  showDialog(photo.name, '<div class="google-photos" data-photo-preview>Wczytywanie zdjęcia…</div>', 'Gotowe', () => {});
+  const preview = dialog.querySelector('[data-photo-preview]');
+  try {
+    const image = await previewLibraryPhoto(location, photo);
+    if (!preview.isConnected || !dialog.open) return;
+    dialogPreviewUrl = URL.createObjectURL(image);
+    preview.innerHTML = renderLocalPhoto({ file: { name: photo.name }, preview: dialogPreviewUrl });
+  } catch (error) {
+    if (preview.isConnected && dialog.open) {
+      preview.textContent = '';
+      dialogError(error.message);
+    }
+  }
+}
+
 function showPostForm(location, post) {
   const values = fieldsFromPost(post || {});
   const actions = Object.hasOwn(postActions, values.przycisk) || !values.przycisk
@@ -335,15 +453,42 @@ function showPostForm(location, post) {
       </div>
     </div>
     ${post?.topicType === 'ALERT' ? '' : `
-      ${textArea('zdjecie_url', 'Adresy zdjęć (po jednym w wierszu)', values.zdjecie_url)}
-      <p class="table-note">Wklej bezpośredni adres zdjęcia dostępny bez logowania.</p>
+      <label class="field"><span>Dodaj zdjęcia z komputera</span>
+        <input id="google-post-photos" type="file" accept="${photoAccept}" multiple>
+      </label>
+      <p class="table-note">JPG, PNG lub WebP · do 15 MB na plik</p>
+      <div class="google-photos" id="google-post-photo-preview" hidden></div>
+      <p class="google-meta" id="google-post-photo-progress" role="status" hidden></p>
+      <details class="google-photo-links" ${values.zdjecie_url ? 'open' : ''}>
+        <summary>Zdjęcia z linku</summary>
+        ${textArea('zdjecie_url', 'Publiczne adresy zdjęć (po jednym w wierszu)', values.zdjecie_url)}
+      </details>
       ${renderPhotoPreviews(post?.media)}
     `}
   </div>`, post ? 'Zapisz w Google' : 'Wyślij do Google', async (fields) => {
     if (fields.przycisk !== undefined && fields.przycisk !== values.przycisk) {
       fields.przycisk_url ??= '';
     }
-    const body = prepareGooglePost({ ...values, ...fields }, { existing: post });
+    const formFields = { ...values, ...fields };
+    let body = prepareGooglePost(formFields, { existing: post });
+    const files = Array.from(dialog.querySelector('#google-post-photos')?.files || []);
+    files.forEach(validatePhotoFile);
+    if (files.length) {
+      const progress = dialog.querySelector('#google-post-photo-progress');
+      progress.hidden = false;
+      const urls = new Set(formFields.zdjecie_url.split(/\r?\n/).map((value) => safeWebUrl(value.trim())).filter(Boolean));
+      try {
+        for (const [index, file] of files.entries()) {
+          progress.textContent = `Przesyłanie zdjęć · ${index + 1} z ${files.length}`;
+          urls.add(await uploadPostPhoto(file));
+        }
+        progress.textContent = 'Zapisywanie wpisu w Google…';
+        body = prepareGooglePost({ ...formFields, zdjecie_url: [...urls].join('\n') }, { existing: post });
+      } catch (error) {
+        progress.hidden = true;
+        throw error;
+      }
+    }
     if (post) {
       if (!Object.keys(body).length) return;
       await api.updatePost(location, post, body);
@@ -453,11 +598,12 @@ function disconnect({ clearBatch = false } = {}) {
   connecting = false;
   listRequest++;
   data = { items: [] };
+  photoLibrary = undefined;
   warnings = [];
   if (clearBatch) {
     locations = [];
     selectedId = undefined;
-    batch = undefined;
+    clearBatchPreview();
     notice = null;
   }
 }
@@ -531,8 +677,27 @@ function connect() {
 async function loadList(more = false) {
   const requestId = ++listRequest;
   const location = locations.find(({ id }) => id === selectedId);
-  if (!accessToken || !location || section === 'import') {
+  if (!accessToken || !location) {
     render();
+    return;
+  }
+  if (section === 'photos' || section === 'import') {
+    const library = { id: location.id, packs: [], photos: new Map(), loading: true };
+    photoLibrary = library;
+    render();
+    try {
+      library.packs = await listPhotoPacks(location);
+      for (const pack of library.packs) {
+        for (const photo of pack.photos) {
+          library.photos.set(photoFileKey(photo.name), { ...photo, packId: pack.id, packName: pack.name });
+        }
+      }
+    } catch (error) {
+      library.error = error.message;
+    } finally {
+      library.loading = false;
+      if (requestId === listRequest) render();
+    }
     return;
   }
   const key = section;
@@ -571,12 +736,26 @@ function downloadTemplate() {
 }
 
 function chatGptPrompt() {
-  return `Utwórz plik CSV w UTF-8 z aktualnościami do jednej wizytówki Google. Użyj średnika jako separatora i dokładnie tego nagłówka:
+  const photoNames = photoLibrary && photoLibrary.id === selectedId
+    ? [...photoLibrary.photos.values()].map(({ name }) => name).sort((a, b) => a.localeCompare(b, 'pl'))
+    : [];
+  const photoList = photoNames.length
+    ? `\nNazwy plików z biblioteki wybranej firmy\n${photoNames.map((name) => JSON.stringify(name)).join('\n')}\n`
+    : '';
+  const photoSource = photoNames.length ? 'Wybieraj z listy poniżej.' : 'Użyj dokładnej nazwy pliku podanej w materiałach.';
+  return `Przygotuj plik CSV w UTF-8 z aktualnościami do jednej wizytówki Google. Wizytówkę wybiorę w panelu.
+Użyj średnika jako separatora i zachowaj dokładnie ten nagłówek.
 ${csvColumns.join(';')}
-Każdy wiersz to jeden wpis. Treść po polsku może mieć maksymalnie 1500 znaków. Otocz cudzysłowami pola ze średnikami lub nowymi liniami, a cudzysłowy w treści zapisz podwójnie.
-Pole publikacja jest opcjonalne. Podaj termin jako RRRR-MM-DDTHH:MM w czasie Warszawy albo zostaw pole puste dla publikacji od razu.
-Pole zdjecie_url jest opcjonalne. Użyj bezpośredniego, publicznego adresu zdjęcia z materiałów. Brakujący termin lub adres pozostaw pusty.
-Przygotuj wpisy według poniższych materiałów i wskazówek:
+
+Każdy wiersz to jeden wpis. Jeden plik może zawierać do 100 wpisów.
+- tresc — napisz tekst po polsku, do 1500 znaków na wpis.
+- publikacja — podaj uzgodniony termin w formacie RRRR-MM-DDTHH:MM w czasie Warszawy. Puste pole oznacza publikację od razu.
+- zdjecie — wpisz samą nazwę jednego pliku z rozszerzeniem, np. elmet-01.webp. ${photoSource} Jeśli brak zdjęcia pasującego do wpisu, zostaw pole puste.
+
+Zachowaj wszystkie trzy pola w każdym wierszu, również puste. Pola zawierające średnik, cudzysłów lub nową linię otocz cudzysłowami. Każdy cudzysłów wewnątrz pola zapisz podwójnie.
+Zwróć sam plik CSV.
+${photoList}
+Materiały i wskazówki do wpisów
 `;
 }
 
@@ -593,14 +772,14 @@ async function copyPrompt() {
 }
 
 function importKey(location, entry) {
-  return JSON.stringify([location.id, entry.body]);
+  return JSON.stringify([location.id, entry.body, photoFileKey(entry.photoName || '')]);
 }
 
 async function readFile(file) {
   const location = locations.find(({ id }) => id === selectedId);
   if (!location || !accessToken || readingFile || importing) return;
   readingFile = true;
-  batch = undefined;
+  clearBatchPreview();
   notice = null;
   render();
   try {
@@ -624,7 +803,7 @@ async function sendBatch() {
   const { location } = batch;
   if (location.id !== selectedId) return;
   const pending = batch.entries.filter(importPending);
-  if (!pending.length) return;
+  if (!pending.length || pending.some(({ photoName }) => photoName && !importPhoto(photoName))) return;
   importing = true;
   notice = null;
   render();
@@ -651,7 +830,17 @@ async function sendBatch() {
         continue;
       }
       try {
-        const post = await api.createPost(location, entry.body);
+        const body = { ...entry.body };
+        if (entry.photoName) {
+          progress.textContent = `Pobieranie zdjęcia z biblioteki · ${processed + 1} z ${pending.length}`;
+          const sourceUrl = await publishLibraryPhoto(location, importPhoto(entry.photoName));
+          const media = body.media || [];
+          if (!media.some((item) => item.sourceUrl === sourceUrl)) {
+            body.media = [...media, { mediaFormat: 'PHOTO', sourceUrl }];
+          }
+          progress.textContent = `Wysyłanie ${processed + 1} z ${pending.length}…`;
+        }
+        const post = await api.createPost(location, body);
         entry.status = 'sent';
         entry.googleState = post.state;
         submittedEntries.set(importKey(location, entry), { status: entry.status, googleState: entry.googleState });
@@ -693,7 +882,7 @@ root.addEventListener('change', (event) => {
     selectedId = input.value;
     notice = null;
     if (batch && selectedId !== batch.location.id) {
-      batch = undefined;
+      clearBatchPreview();
       if (section === 'import') notice = { text: 'Wybrano inną wizytówkę. Wczytaj plik dla tej firmy.' };
     }
     void loadList();
@@ -740,6 +929,20 @@ root.addEventListener('click', (event) => {
     void loadLocations();
   } else if (action === 'refresh-list' || action === 'more') {
     void loadList(action === 'more');
+  } else if (action === 'add-photo-pack' && location) {
+    showPhotoPackForm(location);
+  } else if (action === 'delete-photo-pack' && location && photoLibrary?.id === location.id) {
+    const pack = photoLibrary.packs[Number(target.dataset.index)];
+    if (!pack) return;
+    showDialog('Usunąć paczkę zdjęć?', `<p>${esc(pack.name)} · ${esc(locationName(location))}</p>
+      <p>Pliki znikną z biblioteki. Zdjęcia użyte we wpisach pozostaną dostępne dla Google.</p>`, 'Usuń paczkę',
+    async () => {
+      await deletePhotoPack(location, pack.id);
+      notice = { text: `Usunięto paczkę „${pack.name}”.` };
+    }, { dangerous: true });
+  } else if (action === 'preview-import-photo' && location && batch?.location.id === location.id) {
+    const photo = importPhoto(batch.entries[Number(target.dataset.index)]?.photoName);
+    if (photo) void showLibraryPhoto(location, photo);
   } else if (action === 'new-post' || (action === 'edit-post' && item)) {
     showPostForm(location, item);
   } else if (action === 'reply' && item) {
@@ -761,7 +964,7 @@ root.addEventListener('click', (event) => {
   } else if (action === 'prompt') {
     void copyPrompt();
   } else if (action === 'clear-batch') {
-    batch = undefined;
+    clearBatchPreview();
     notice = null;
     render();
   } else if (action === 'submit-batch') {
@@ -774,15 +977,16 @@ dialog.addEventListener('submit', async (event) => {
   if (saving || !submitDialog) return;
   const form = event.target;
   const fields = Object.fromEntries(new FormData(form));
-  const buttons = [...form.querySelectorAll('button')];
+  const controls = [...form.querySelectorAll('button, input[type="file"]')];
   saving = true;
   dialogError('');
-  buttons.forEach((button) => { button.disabled = true; });
+  controls.forEach((control) => { control.disabled = true; });
   try {
     await submitDialog(fields);
     dialog.close();
     if (accessToken) void loadList();
   } catch (error) {
+    if (error.uncertain) form.querySelector('button[type="submit"]').dataset.uncertain = 'true';
     if (error.status === 401) {
       dialog.close();
       showFailure(error);
@@ -791,7 +995,9 @@ dialog.addEventListener('submit', async (event) => {
     }
   } finally {
     saving = false;
-    buttons.forEach((button) => { button.disabled = button.dataset.uncertain === 'true'; });
+    const progress = form.querySelector('#google-post-photo-progress');
+    if (progress) progress.hidden = true;
+    controls.forEach((control) => { control.disabled = control.dataset.uncertain === 'true'; });
   }
 });
 dialog.addEventListener('cancel', (event) => {
@@ -800,7 +1006,27 @@ dialog.addEventListener('cancel', (event) => {
 dialog.addEventListener('click', (event) => {
   if (event.target.closest('[data-google-action="cancel-dialog"]') && !saving) dialog.close();
 });
+dialog.addEventListener('change', (event) => {
+  if (event.target.id !== 'google-post-photos') return;
+  for (const { preview } of dialogPhotos) URL.revokeObjectURL(preview);
+  dialogPhotos = [];
+  dialogError('');
+  const preview = dialog.querySelector('#google-post-photo-preview');
+  try {
+    const files = Array.from(event.target.files);
+    files.forEach(validatePhotoFile);
+    dialogPhotos = files.map(localPhoto);
+  } catch (error) {
+    dialogError(error.message);
+  }
+  preview.innerHTML = dialogPhotos.map(renderLocalPhoto).join('');
+  preview.hidden = !dialogPhotos.length;
+});
 dialog.addEventListener('close', () => {
+  if (dialogPreviewUrl) URL.revokeObjectURL(dialogPreviewUrl);
+  dialogPreviewUrl = '';
+  for (const { preview } of dialogPhotos) URL.revokeObjectURL(preview);
+  dialogPhotos = [];
   submitDialog = undefined;
   dialog.innerHTML = '';
 });

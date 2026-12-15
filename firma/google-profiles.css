@@ -96,9 +96,42 @@
   background: #f3f7fa;
 }
 
+.google-local-photo {
+  width: min(100%, 192px);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 0.83rem;
+  overflow-wrap: anywhere;
+}
+
+.google-local-photo img {
+  display: block;
+  width: 100%;
+}
+
+.google-local-photo figcaption {
+  margin-top: 4px;
+}
+
+.google-photo-links summary {
+  width: fit-content;
+  cursor: pointer;
+}
+
+.google-photo-links .field {
+  margin-top: 8px;
+}
+
+.google-pack-files {
+  margin: 8px 0 0;
+  padding-inline-start: 1.3rem;
+  overflow-wrap: anywhere;
+}
+
 .google-entry-head strong,
 .google-message,
 .google-import h3,
+.google-photo-reference,
 .google-import-details dd {
   overflow-wrap: anywhere;
 }

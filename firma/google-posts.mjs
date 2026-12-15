@@ -5,11 +5,17 @@ export const postActions = {
   LEARN_MORE: 'Dowiedz się więcej', BOOK: 'Zarezerwuj', ORDER: 'Zamów',
   SHOP: 'Kup', SIGN_UP: 'Zarejestruj się', CALL: 'Zadzwoń',
 };
-export const csvColumns = ['tresc', 'publikacja', 'zdjecie_url'];
+export const csvColumns = ['tresc', 'publikacja', 'zdjecie'];
 const supportedCsvColumns = new Set([
-  ...csvColumns, 'wizytowki', 'typ', 'przycisk', 'przycisk_url',
+  ...csvColumns, 'zdjecie_url', 'wizytowki', 'typ', 'przycisk', 'przycisk_url',
   'tytul', 'od', 'do', 'kod_kuponu', 'oferta_url', 'warunki',
 ]);
+export const photoFilePattern = /^[^<>:"/\\|?*\p{Cc}]+\.(?:jpe?g|png|webp)$/iu;
+
+export function photoFileKey(name) {
+  return name.normalize('NFC').toLowerCase();
+}
+
 export const importSizeLimit = 1024 * 1024;
 const importRowLimit = 100;
 const warsawDateTime = new Intl.DateTimeFormat('sv-SE', {
@@ -260,11 +266,18 @@ export function preparePostImport(csv, location, now = Date.now()) {
       if (fields.wizytowki && fields.wizytowki.split('|').some((id) => id.trim() !== location.id)) {
         throw new Error('Ten wiersz wskazuje inną wizytówkę. Przenieś go do osobnego pliku i wybierz właściwą wizytówkę.');
       }
+      const photo = fields.zdjecie;
+      const photoName = photo && photoFilePattern.test(photo) ? photo : '';
+      if (photo && !photoName) {
+        const url = safeWebUrl(photo);
+        if (!url) throw new Error('Podaj nazwę zdjęcia z biblioteki tej firmy albo publiczny adres HTTP lub HTTPS.');
+        fields.zdjecie_url = [fields.zdjecie_url, url].filter(Boolean).join('\n');
+      }
       const body = prepareGooglePost(fields, { now });
-      const key = JSON.stringify(body);
+      const key = JSON.stringify([body, photoFileKey(photoName)]);
       if (seen.has(key)) throw new Error('Ten sam wpis występuje już w pliku.');
       seen.add(key);
-      entries.push({ line, body, status: 'ready' });
+      entries.push({ line, body, status: 'ready', ...(photoName ? { photoName } : {}) });
     } catch (error) {
       errors.push({ line, message: error.message });
     }
