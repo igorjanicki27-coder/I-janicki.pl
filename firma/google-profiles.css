@@ -39,7 +39,6 @@
 }
 
 .google-setup,
-.google-settings,
 .google-form,
 .google-import,
 .google-list {
@@ -307,14 +306,9 @@
   transform: none;
 }
 
-.google-settings a,
 .google-dialog a {
   text-decoration: underline;
   text-underline-offset: 0.18em;
-}
-
-.google-page .google-settings a.ghost-button {
-  text-decoration: none;
 }
 
 @media (max-width: 560px) {

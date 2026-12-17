@@ -15,11 +15,7 @@ dialog.className = 'modal-card google-dialog';
 document.getElementById('modalRoot').append(dialog);
 updateTopbar({ firms: [], ui: {} }, 'google-profiles');
 
-const clientKey = 'ijanicki_firma_google_oauth_client';
-const clientIdPattern = /^[a-z\d][a-z\d-]*\.apps\.googleusercontent\.com$/i;
-const productionOrigin = 'https://i-janicki.pl';
-const productionClientId = '523870954948-t8r5bvtqmsflgvdc32pivoacf3mgko6k.apps.googleusercontent.com';
-const settingsUrl = 'https://console.cloud.google.com/auth/clients?project=project-27801844-7e29-49ef-af6';
+const googleClientId = '523870954948-t8r5bvtqmsflgvdc32pivoacf3mgko6k.apps.googleusercontent.com';
 const sections = { posts: 'Wpisy', reviews: 'Opinie', photos: 'Zdjęcia', import: 'Import CSV' };
 const postStates = {
   LIVE: 'Opublikowany', PROCESSING: 'W przetwarzaniu', REJECTED: 'Odrzucony',
@@ -30,12 +26,9 @@ const dateFormat = new Intl.DateTimeFormat('pl-PL', {
   dateStyle: 'medium', timeStyle: 'short', timeZone: 'Europe/Warsaw',
 });
 
-const savedClientId = localStorage.getItem(clientKey) || '';
-let clientId = clientIdPattern.test(savedClientId)
-  ? savedClientId
-  : (window.location.origin === productionOrigin ? productionClientId : '');
 let accessToken = '';
 let expiresAt = 0;
+let reuseGoogleLogin = false;
 let oauthReady = false;
 let oauthFailed = false;
 let connecting = false;
@@ -91,21 +84,11 @@ function statusBox(message, bad = false) {
 function renderSetup() {
   const connectLabel = connecting ? 'Łączenie…' : oauthReady ? 'Połącz konto Google' : 'Ładowanie logowania…';
   return `<section class="section-band google-setup" aria-labelledby="google-setup-title">
-    <h2 id="google-setup-title">${clientId ? 'Połącz konto Google' : 'Konfiguracja dostępu'}</h2>
-    ${clientId ? `
-      <p class="table-note">Wybierz konto, którym zarządzasz wizytówkami.</p>
-      <div class="google-actions">
-        ${actionButton('connect', oauthFailed ? 'Spróbuj wczytać logowanie' : connectLabel, { primary: true, disabled: connecting || (!oauthReady && !oauthFailed) })}
-        ${actionButton('settings', 'Ustawienia dostępu', { disabled: connecting })}
-      </div>` : `
-      <form class="google-settings" data-google-settings>
-        <p class="table-note">Użyj publicznego identyfikatora klienta OAuth typu „Aplikacja internetowa” z projektu z dostępem do Business Profile. W autoryzowanych źródłach JavaScript dodaj <code>${esc(window.location.origin)}</code>.</p>
-        ${labeledInput({ name: 'client', label: 'Google OAuth Client ID', required: true, placeholder: '….apps.googleusercontent.com' })}
-        <div class="google-actions">
-          <button type="submit" class="primary-button compact-button">Zapisz konfigurację</button>
-          <a class="ghost-button compact-button" href="${settingsUrl}" target="_blank" rel="noopener noreferrer">Klienci OAuth w Google Cloud</a>
-        </div>
-      </form>`}
+    <h2 id="google-setup-title">Połącz konto Google</h2>
+    <p class="table-note">Użyj konta, którym zarządzasz wizytówkami.</p>
+    <div class="google-actions">
+      ${actionButton('connect', oauthFailed ? 'Spróbuj wczytać logowanie' : connectLabel, { primary: true, disabled: connecting || (!oauthReady && !oauthFailed) })}
+    </div>
   </section>`;
 }
 
@@ -547,24 +530,6 @@ function showReplyForm(location, review) {
   dialog.querySelector('[name="reply"]').focus();
 }
 
-function showSettings() {
-  showDialog('Ustawienia dostępu Google', `<div class="google-form">
-    <p class="table-note">Typ klienta OAuth to „Aplikacja internetowa”. Dodaj <code>${esc(window.location.origin)}</code> w autoryzowanych źródłach JavaScript.</p>
-    ${labeledInput({ name: 'client', value: clientId, label: 'Google OAuth Client ID', required: true })}
-    <a href="${settingsUrl}" target="_blank" rel="noopener noreferrer">Klienci OAuth w Google Cloud</a>
-  </div>`, 'Zapisz konfigurację', ({ client }) => saveSettings(client));
-}
-
-function saveSettings(value) {
-  const id = value.trim();
-  if (!clientIdPattern.test(id)) throw new Error('Podaj publiczny Client ID kończący się na .apps.googleusercontent.com.');
-  localStorage.setItem(clientKey, id);
-  clientId = id;
-  notice = null;
-  loadIdentityScript();
-  render();
-}
-
 function loadIdentityScript() {
   if (oauthReady || document.getElementById('google-identity-services')) return;
   if (window.google?.accounts?.oauth2) {
@@ -601,6 +566,7 @@ function disconnect({ clearBatch = false } = {}) {
   photoLibrary = undefined;
   warnings = [];
   if (clearBatch) {
+    reuseGoogleLogin = false;
     locations = [];
     selectedId = undefined;
     clearBatchPreview();
@@ -619,6 +585,7 @@ async function loadLocations() {
   render();
   try {
     ({ locations, warnings } = await api.locations());
+    reuseGoogleLogin = locations.length > 0;
     selectedId = locations.some(({ id }) => id === selectedId) ? selectedId : locations[0]?.id;
     if (batch) {
       const location = locations.find(({ id }) => id === batch.location.id);
@@ -630,6 +597,7 @@ async function loadLocations() {
   } catch (error) {
     // A failed discovery must not expose the results from a previous authorization.
     locations = [];
+    reuseGoogleLogin = false;
     connecting = false;
     disconnect();
     showFailure(error);
@@ -645,6 +613,7 @@ function connect() {
   }
   const fail = (message) => {
     connecting = false;
+    reuseGoogleLogin = false;
     notice = { text: message, bad: true };
     render();
   };
@@ -654,7 +623,7 @@ function connect() {
   try {
     const oauth = window.google.accounts.oauth2;
     const client = oauth.initTokenClient({
-      client_id: clientId,
+      client_id: googleClientId,
       scope: businessScope,
       include_granted_scopes: false,
       callback(response) {
@@ -668,9 +637,9 @@ function connect() {
       },
       error_callback: () => fail('Nie ukończono logowania Google. Sprawdź, czy przeglądarka zezwala na otwarcie okna logowania.'),
     });
-    client.requestAccessToken({ prompt: 'select_account' });
+    client.requestAccessToken({ prompt: reuseGoogleLogin ? '' : 'select_account' });
   } catch {
-    fail('Nie udało się rozpocząć logowania Google. Sprawdź konfigurację klienta OAuth.');
+    fail('Nie udało się rozpocząć logowania Google. Spróbuj ponownie.');
   }
 }
 
@@ -896,17 +865,6 @@ root.addEventListener('change', (event) => {
   }
 });
 
-root.addEventListener('submit', (event) => {
-  if (!event.target.matches('[data-google-settings]')) return;
-  event.preventDefault();
-  try {
-    saveSettings(new FormData(event.target).get('client'));
-  } catch (error) {
-    notice = { text: error.message, bad: true };
-    render();
-  }
-});
-
 root.addEventListener('click', (event) => {
   const target = event.target.closest('[data-google-action]');
   if (!target || importing) return;
@@ -918,8 +876,6 @@ root.addEventListener('click', (event) => {
     notice = null;
     void loadList();
     root.querySelector(`[data-google-action="${action}"]`)?.focus();
-  } else if (action === 'settings') {
-    showSettings();
   } else if (action === 'connect') {
     connect();
   } else if (action === 'disconnect') {
@@ -1048,5 +1004,5 @@ window.addEventListener('pageshow', (event) => {
   }
 });
 
-if (clientId) loadIdentityScript();
+loadIdentityScript();
 render();
