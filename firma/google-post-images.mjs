@@ -15,7 +15,7 @@ export function validatePhotoFile(file) {
   if (!file.size || file.size > maxSourceSize) throw new Error(`${file.name} — wybierz zdjęcie o rozmiarze do 15 MB.`);
 }
 
-async function jpegFromFile(file) {
+async function jpegFromFile(file, { forProfile = false } = {}) {
   validatePhotoFile(file);
   let bitmap;
   try {
@@ -28,6 +28,10 @@ async function jpegFromFile(file) {
     if (Math.min(width, height) < minDimension) {
       throw new Error(`${file.name} — zdjęcie musi mieć co najmniej 250 × 250 pikseli.`);
     }
+    const minSize = forProfile ? 10 * 1024 : 1;
+    if (forProfile && ['image/jpeg', 'image/png'].includes(file.type) && file.size >= minSize && file.size <= 5 * 1024 * 1024) {
+      return file;
+    }
     const scale = Math.min(1, maxDimension / Math.max(width, height));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(minDimension, Math.round(width * scale));
@@ -38,14 +42,20 @@ async function jpegFromFile(file) {
     const scaledWidth = width * scale;
     const scaledHeight = height * scale;
     context.drawImage(bitmap, (canvas.width - scaledWidth) / 2, (canvas.height - scaledHeight) / 2, scaledWidth, scaledHeight);
-    for (const quality of [0.9, 0.75, 0.6]) {
+    for (const quality of forProfile ? [1, 0.9, 0.75, 0.6] : [0.9, 0.75, 0.6]) {
       const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
-      if (jpeg?.type === 'image/jpeg' && jpeg.size <= maxUploadSize) return jpeg;
+      if (jpeg?.type === 'image/jpeg' && jpeg.size >= minSize && jpeg.size <= maxUploadSize) return jpeg;
     }
-    throw new Error(`Nie udało się przygotować zdjęcia ${file.name} do wysłania.`);
+    throw new Error(forProfile
+      ? `${file.name} — nie udało się przygotować zdjęcia w wymaganym przez Google rozmiarze (10 KB–5 MB).`
+      : `Nie udało się przygotować zdjęcia ${file.name} do wysłania.`);
   } finally {
     bitmap.close();
   }
+}
+
+export function prepareProfilePhoto(file) {
+  return jpegFromFile(file, { forProfile: true });
 }
 
 async function requestStorage(path, { method = 'GET', headers = {}, body } = {}) {

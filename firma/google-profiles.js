@@ -1,13 +1,13 @@
 import { escapeHtml as esc, icon, labeledInput, updateTopbar } from './core.js?v=64';
-import { businessScope, googleProfileApi } from './google-profile-api.mjs?v=1';
+import { businessScope, googleProfileApi } from './google-profile-api.mjs?v=2';
 import {
   csvColumns, fieldsFromPost, importSizeLimit, photoFileKey,
   postActions, postTypes, prepareGooglePost, preparePostImport, safeWebUrl,
 } from './google-posts.mjs?v=5';
 import {
-  deletePhotoPack, listPhotoPacks, maxPackPhotos, photoAccept, previewLibraryPhoto, publishLibraryPhoto,
-  uploadPhotoPack, uploadPostPhoto, validatePhotoFile,
-} from './google-post-images.mjs?v=3';
+  deletePhotoPack, listPhotoPacks, maxPackPhotos, photoAccept, prepareProfilePhoto, previewLibraryPhoto,
+  publishLibraryPhoto, uploadPhotoPack, uploadPostPhoto, validatePhotoFile,
+} from './google-post-images.mjs?v=4';
 
 const root = document.getElementById('app');
 const dialog = document.createElement('dialog');
@@ -16,7 +16,7 @@ document.getElementById('modalRoot').append(dialog);
 updateTopbar({ firms: [], ui: {} }, 'google-profiles');
 
 const googleClientId = '523870954948-t8r5bvtqmsflgvdc32pivoacf3mgko6k.apps.googleusercontent.com';
-const sections = { posts: 'Wpisy', reviews: 'Opinie', photos: 'Zdjęcia', import: 'Import CSV' };
+const sections = { posts: 'Wpisy', reviews: 'Opinie', photos: 'Zdjęcia', library: 'Biblioteka zdjęć', import: 'Import CSV' };
 const postStates = {
   LIVE: 'Opublikowany', PROCESSING: 'W przetwarzaniu', REJECTED: 'Odrzucony',
   SCHEDULED: 'Zaplanowany', RECURRING: 'Cykliczny',
@@ -38,6 +38,7 @@ let selectedId;
 let section = 'posts';
 let data = { items: [] };
 let photoLibrary;
+let profilePhotoBatch;
 let listRequest = 0;
 let onlyUnanswered = true;
 let notice;
@@ -114,7 +115,7 @@ function renderWorkspace() {
         <button type="button" class="tab-button ${key === section ? 'is-active' : ''}" data-google-action="show-${key}"
           aria-pressed="${key === section}" ${importing ? 'disabled' : ''}>${label}</button>`).join('')}</nav>
     </div>
-    ${section === 'photos' ? renderLibrary() : section === 'import' ? renderImport() : renderList()}`;
+    ${{ library: renderLibrary, import: renderImport, photos: renderProfilePhotos }[section]?.() ?? renderList()}`;
 }
 
 function render() {
@@ -195,6 +196,59 @@ function renderLibrary() {
       </details>
     </article>`).join('')}
   </section>`;
+}
+
+function renderProfilePhotos() {
+  const photos = data.items.filter(({ mediaFormat }) => mediaFormat === 'PHOTO');
+  return `<section class="google-list" aria-labelledby="google-profile-photos-title">
+    <div class="google-list-head">
+      <h2 id="google-profile-photos-title">Zdjęcia profilu w Google</h2>
+      <div class="google-actions">
+        ${actionButton('refresh-list', 'Odśwież', { disabled: data.loading })}
+        ${actionButton('add-profile-photos', `${icon('plus')}Dodaj paczkę do Google`, { primary: true })}
+      </div>
+    </div>
+    ${renderProfilePhotoBatch()}
+    ${data.error ? statusBox(data.error, true) : ''}
+    ${photos.length ? `<div class="google-profile-gallery">${photos.map((photo) => {
+      const url = safeWebUrl(photo.googleUrl || photo.thumbnailUrl);
+      const preview = safeWebUrl(photo.thumbnailUrl) || url;
+      const label = esc(photo.description || 'Zdjęcie profilu firmy');
+      return `<figure class="google-profile-image section-band">
+        ${preview ? `<a href="${esc(url || preview)}" target="_blank" rel="noopener noreferrer">
+          <img src="${esc(preview)}" alt="${label}" loading="lazy" decoding="async" referrerpolicy="no-referrer">
+        </a>` : `<span class="google-meta">Zdjęcie oczekuje na podgląd.</span>`}
+        ${photo.description ? `<figcaption>${label}</figcaption>` : ''}
+      </figure>`;
+    }).join('')}</div>` : ''}
+    ${data.loading ? statusBox('Pobieranie zdjęć z Google…') : ''}
+    ${!data.loading && !data.error && !data.next && !photos.length ? '<p class="section-band">Google nie zwrócił żadnych zdjęć dla tego profilu.</p>' : ''}
+    ${data.next ? actionButton('more', 'Wczytaj kolejne', { disabled: data.loading }) : ''}
+  </section>`;
+}
+
+function currentProfilePhotoBatch(location) {
+  if (location && profilePhotoBatch?.location.id === location.id
+      && profilePhotoBatch.location.accountId === location.accountId) return profilePhotoBatch;
+}
+
+function renderProfilePhotoBatch() {
+  const result = currentProfilePhotoBatch(locations.find(({ id }) => id === selectedId));
+  if (!result) return '';
+  const { entries } = result;
+  const sent = entries.filter(({ status }) => status === 'sent').length;
+  const pending = entries.filter(({ status }) => status === 'ready').length;
+  const uncertain = entries.filter(({ status }) => status === 'uncertain').length;
+  const failed = entries.length - sent - pending - uncertain;
+  const summary = [`Przyjęte przez Google: ${sent} z ${entries.length}`, pending && `do wysłania: ${pending}`,
+    failed && `odrzucone: ${failed}`, uncertain && `do sprawdzenia w Google: ${uncertain}`].filter(Boolean).join(' · ');
+  return `<div class="section-band google-form">
+    ${statusBox(summary, Boolean(pending || failed || uncertain))}
+    ${sent ? '<p class="google-meta">Zdjęcia mogą pojawić się w Mapach i wyszukiwarce po sprawdzeniu przez Google.</p>' : ''}
+    ${entries.some(({ error }) => error) ? `<ul class="google-pack-files">${entries.filter(({ error }) => error)
+      .map(({ name, error }) => `<li>${esc(name)} — ${esc(error)}</li>`).join('')}</ul>` : ''}
+    ${pending ? `<div class="google-actions">${actionButton('resume-profile-photos', `Wznów wysyłanie (${pending})`)}</div>` : ''}
+  </div>`;
 }
 
 function renderReview(review, index) {
@@ -388,6 +442,75 @@ function showPhotoPackForm(location) {
   dialog.querySelector('[name="packName"]').maxLength = 120;
 }
 
+function showProfilePhotosForm(location, pendingBatch) {
+  const pendingCount = pendingBatch?.entries.filter(({ status }) => status === 'ready').length;
+  const picker = `<label class="field google-photo-drop" data-profile-photo-drop>
+      <span>Wybierz zdjęcia lub przeciągnij je tutaj</span>
+      <input id="google-profile-files" type="file" accept="${photoAccept}" required multiple>
+      <small class="table-note">JPG, PNG lub WebP · do ${maxPackPhotos} zdjęć, maksymalnie 15 MB na plik</small>
+    </label>`;
+  showDialog(pendingBatch ? 'Wznów wysyłanie zdjęć' : 'Dodaj zdjęcia do Google', `<div class="google-form">
+    <p>Profil firmy <strong>${esc(locationName(location))}</strong></p>
+    ${pendingBatch ? `<p class="table-note">Pozostało zdjęć do wysłania (${pendingCount}).</p>` : picker}
+    <p class="google-meta" id="google-post-photo-progress" role="status" hidden></p>
+  </div>`, 'Wyślij do Google', async () => {
+    const files = Array.from(dialog.querySelector('#google-profile-files')?.files || []);
+    if (!pendingBatch && (!files.length || files.length > maxPackPhotos)) {
+      throw new Error(`Wybierz od 1 do ${maxPackPhotos} zdjęć.`);
+    }
+    profilePhotoBatch = pendingBatch || {
+      location, entries: files.map((file) => ({ name: file.name, file, status: 'ready' })),
+    };
+    const progress = dialog.querySelector('#google-post-photo-progress');
+    progress.hidden = false;
+    await sendProfilePhotos(location, profilePhotoBatch.entries, progress);
+  });
+  const drop = dialog.querySelector('[data-profile-photo-drop]');
+  if (!drop) return;
+  drop.addEventListener('dragover', (event) => {
+    event.preventDefault();
+    if (!saving) drop.classList.add('is-dragging');
+  });
+  drop.addEventListener('dragleave', (event) => {
+    if (!drop.contains(event.relatedTarget)) drop.classList.remove('is-dragging');
+  });
+  drop.addEventListener('drop', (event) => {
+    event.preventDefault();
+    drop.classList.remove('is-dragging');
+    if (saving || !event.dataTransfer.files.length) return;
+    drop.querySelector('input').files = event.dataTransfer.files;
+    dialogError('');
+  });
+  drop.querySelector('input').addEventListener('change', () => dialogError(''));
+}
+
+async function sendProfilePhotos(location, entries, progress) {
+  const pending = entries.filter(({ status }) => status === 'ready');
+  notice = null;
+  for (const [index, entry] of pending.entries()) {
+    progress.textContent = `Wysyłanie do Google · ${index + 1} z ${pending.length} · ${entry.name}`;
+    try {
+      await api.uploadPhoto(location, await prepareProfilePhoto(entry.file));
+      Object.assign(entry, { status: 'sent', error: '', file: undefined });
+    } catch (error) {
+      if (error.photoUploadUncertain) {
+        Object.assign(entry, {
+          status: 'uncertain', file: undefined,
+          error: 'Brak potwierdzenia. Przed ponownym dodaniem sprawdź galerię w Google.',
+        });
+        break;
+      }
+      entry.error = error.message;
+      if (error.status === 401) {
+        showFailure(error);
+        break;
+      }
+      if (error.uncertain || error.status === 429 || error.status === 403) break;
+      Object.assign(entry, { status: 'failed', file: undefined });
+    }
+  }
+}
+
 async function showLibraryPhoto(location, photo) {
   showDialog(photo.name, '<div class="google-photos" data-photo-preview>Wczytywanie zdjęcia…</div>', 'Gotowe', () => {});
   const preview = dialog.querySelector('[data-photo-preview]');
@@ -570,6 +693,7 @@ function disconnect({ clearBatch = false } = {}) {
     locations = [];
     selectedId = undefined;
     clearBatchPreview();
+    profilePhotoBatch = undefined;
     notice = null;
   }
 }
@@ -650,7 +774,7 @@ async function loadList(more = false) {
     render();
     return;
   }
-  if (section === 'photos' || section === 'import') {
+  if (section === 'library' || section === 'import') {
     const library = { id: location.id, packs: [], photos: new Map(), loading: true };
     photoLibrary = library;
     render();
@@ -678,7 +802,7 @@ async function loadList(more = false) {
   try {
     const page = await api[key](location, next);
     if (requestId !== listRequest) return;
-    const entries = key === 'posts' ? page.localPosts : page.reviews;
+    const entries = { posts: page.localPosts, reviews: page.reviews, photos: page.mediaItems }[key];
     const unique = new Map([...data.items, ...(entries || [])].map((item) => [item.name || item.reviewId, item]));
     data = { items: [...unique.values()], next: page.nextPageToken, total: page.totalReviewCount, average: page.averageRating };
   } catch (error) {
@@ -885,6 +1009,11 @@ root.addEventListener('click', (event) => {
     void loadLocations();
   } else if (action === 'refresh-list' || action === 'more') {
     void loadList(action === 'more');
+  } else if (action === 'add-profile-photos' && location) {
+    showProfilePhotosForm(location);
+  } else if (action === 'resume-profile-photos' && location) {
+    const pendingBatch = currentProfilePhotoBatch(location);
+    if (pendingBatch) showProfilePhotosForm(location, pendingBatch);
   } else if (action === 'add-photo-pack' && location) {
     showPhotoPackForm(location);
   } else if (action === 'delete-photo-pack' && location && photoLibrary?.id === location.id) {

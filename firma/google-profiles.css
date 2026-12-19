@@ -95,6 +95,40 @@
   background: #f3f7fa;
 }
 
+.google-profile-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 12px;
+}
+
+.google-page .google-profile-image {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 8px;
+  overflow-wrap: anywhere;
+}
+
+.google-profile-image img {
+  display: block;
+  width: 100%;
+  aspect-ratio: 4 / 3;
+  object-fit: cover;
+  border-radius: 6px;
+  background: #f3f7fa;
+}
+
+.google-photo-drop {
+  padding: 14px;
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+
+.google-photo-drop.is-dragging {
+  border-color: #0f9f8f;
+  background: #f1f8f5;
+}
+
 .google-local-photo {
   width: min(100%, 192px);
   margin: 0;

@@ -173,3 +173,56 @@ test('Google writes use the active account and distinguish a lost confirmation f
   const apiWithoutToken = googleProfileApi(() => '', () => assert.fail('an expired session makes no request'));
   await assert.rejects(apiWithoutToken.createPost(locations[1], {}), { status: 401, uncertain: false });
 });
+
+test('profile photos are listed and created on the selected location with a raw Google upload', async () => {
+  const mediaPath = '/v4/accounts/4/locations/98765432109876543210/media';
+  const name = `${mediaPath.slice(4)}/photo-1`;
+  const image = new Blob(['image bytes'], { type: 'image/jpeg' });
+  const requests = [];
+  const api = googleProfileApi(() => 'token', async (url, options) => {
+    requests.push(`${options.method} ${url.pathname}`);
+    assert.equal(url.origin, 'https://mybusiness.googleapis.com');
+    assert.equal(options.headers.Authorization, 'Bearer token');
+    if (options.method === 'GET') {
+      assert.equal(url.searchParams.get('pageToken'), 'next-page');
+      return Response.json({ mediaItems: [{ name, mediaFormat: 'PHOTO' }] });
+    }
+    if (url.pathname === `${mediaPath}:startUpload`) {
+      assert.equal(options.body, undefined);
+      return Response.json({ resourceName: 'upload+abc=' });
+    }
+    if (url.pathname.startsWith('/upload/')) {
+      assert.equal(url.searchParams.get('upload_type'), 'media');
+      assert.equal(options.headers['Content-Type'], 'image/jpeg');
+      assert.equal(options.body, image);
+      return new Response(null, { status: 204 });
+    }
+    assert.deepEqual(JSON.parse(options.body), {
+      mediaFormat: 'PHOTO', locationAssociation: { category: 'ADDITIONAL' }, dataRef: { resourceName: 'upload+abc=' },
+    });
+    return Response.json({ name });
+  });
+  assert.deepEqual(await api.photos(locations[0], 'next-page'), { mediaItems: [{ name, mediaFormat: 'PHOTO' }] });
+  assert.deepEqual(await api.uploadPhoto(locations[0], image), { name });
+  assert.deepEqual(requests, [
+    `GET ${mediaPath}`, `POST ${mediaPath}:startUpload`, 'POST /upload/v1/media/upload%2Babc%3D', `POST ${mediaPath}`,
+  ]);
+});
+
+test('a photo can be retried after a failed transfer but a lost create response may already have published it', async () => {
+  const image = new Blob(['image bytes'], { type: 'image/png' });
+  for (const failedStage of [2, 3]) {
+    let stage = 0;
+    const api = googleProfileApi(() => 'token', async () => {
+      stage++;
+      if (stage === failedStage) throw new TypeError('network');
+      return Response.json({ resourceName: 'upload-ref' });
+    });
+    await assert.rejects(api.uploadPhoto(locations[1], image), (error) => {
+      assert.equal(error.uncertain, true);
+      assert.equal(Boolean(error.photoUploadUncertain), failedStage === 3);
+      return true;
+    });
+    assert.equal(stage, failedStage);
+  }
+});

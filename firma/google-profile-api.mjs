@@ -1,6 +1,7 @@
 const accountApi = 'https://mybusinessaccountmanagement.googleapis.com/v1';
 const locationApi = 'https://mybusinessbusinessinformation.googleapis.com/v1';
 const managementApi = 'https://mybusiness.googleapis.com/v4';
+const mediaUploadApi = 'https://mybusiness.googleapis.com/upload/v1/media';
 
 export const businessScope = 'https://www.googleapis.com/auth/business.manage';
 
@@ -37,7 +38,7 @@ async function allPages(getPage, key) {
 }
 
 export function googleProfileApi(getAccessToken, fetchImpl = fetch) {
-  async function request(root, path, { method = 'GET', query = {}, body } = {}) {
+  async function request(root, path, { method = 'GET', query = {}, body, image } = {}) {
     const token = getAccessToken();
     if (!token) throw new GoogleProfileError('Sesja Google wygasła. Połącz konto ponownie.', 401);
     const url = new URL(`${root}/${path}`);
@@ -50,9 +51,9 @@ export function googleProfileApi(getAccessToken, fetchImpl = fetch) {
         method, cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30000),
         headers: {
           Authorization: `Bearer ${token}`,
-          ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+          ...(image ? { 'Content-Type': image.type } : body === undefined ? {} : { 'Content-Type': 'application/json' }),
         },
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: image || (body === undefined ? undefined : JSON.stringify(body)),
       });
     } catch {
       throw new GoogleProfileError('Nie otrzymano odpowiedzi z Google. Sprawdź połączenie.');
@@ -71,7 +72,7 @@ export function googleProfileApi(getAccessToken, fetchImpl = fetch) {
         response.status,
       );
     }
-    if (!data && method !== 'DELETE') {
+    if (!data && method !== 'DELETE' && !image) {
       throw new GoogleProfileError('Google zwrócił odpowiedź bez danych.');
     }
     return data || {};
@@ -152,6 +153,33 @@ export function googleProfileApi(getAccessToken, fetchImpl = fetch) {
 
     deletePost(location, post) {
       return request(managementApi, itemPath(location, 'localPosts', post.name), { method: 'DELETE' });
+    },
+
+    photos(location, pageToken) {
+      return request(managementApi, `${locationPath(location)}/media`, {
+        query: { pageSize: 30, pageToken },
+      });
+    },
+
+    async uploadPhoto(location, image) {
+      const path = `${locationPath(location)}/media`;
+      const { resourceName } = await request(managementApi, `${path}:startUpload`, { method: 'POST' });
+      if (typeof resourceName !== 'string' || !resourceName || resourceName === '.' || resourceName === '..') {
+        throw new GoogleProfileError('Google nie zwrócił identyfikatora przesyłania.');
+      }
+      await request(mediaUploadApi, encodeURIComponent(resourceName), {
+        method: 'POST', query: { upload_type: 'media' }, image,
+      });
+      try {
+        return await request(managementApi, path, {
+          method: 'POST', body: {
+            mediaFormat: 'PHOTO', locationAssociation: { category: 'ADDITIONAL' }, dataRef: { resourceName },
+          },
+        });
+      } catch (error) {
+        if (error.uncertain) error.photoUploadUncertain = true;
+        throw error;
+      }
     },
 
     reviews(location, pageToken) {

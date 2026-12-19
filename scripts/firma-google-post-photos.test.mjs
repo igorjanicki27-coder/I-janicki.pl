@@ -88,9 +88,17 @@ function namespace(ObjectClass) {
           setAlarm: (value) => { nextAlarm = value; },
           transaction: (callback) => callback(storage),
         };
-        objects.set(name, new ObjectClass({ storage }));
+        const object = new ObjectClass({ storage });
+        objects.set(name, {
+          storage,
+          fetch: (input, init) => object.fetch(new Request(input, init)),
+          async fireAlarm() {
+            nextAlarm = null;
+            await object.alarm();
+          },
+        });
       }
-      return { fetch: (input, init) => objects.get(name).fetch(new Request(input, init)) };
+      return objects.get(name);
     },
   };
 }
@@ -150,4 +158,142 @@ test('packs stay private and separate by location, and deleting them preserves G
   assert.equal((await send(libraryB)).status, 200);
   assert.deepEqual(new Uint8Array(await (await worker.fetch(new Request(url), env)).arrayBuffer()), jpeg);
   assert.equal((await commit(libraryA, otherPack)).status, 200);
+});
+
+test('library alarms delete expired pack data while preserving public post photos', async (t) => {
+  const uploadedAt = Date.UTC(2026, 11, 19, 12);
+  const day = 24 * 60 * 60 * 1000;
+  const expiresAt = uploadedAt + 30 * day;
+  t.mock.timers.enable({ apis: ['Date'], now: uploadedAt });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ users: [{ localId: 'admin' }] }));
+  const env = {
+    PANEL_ORIGIN: origin,
+    PANEL_ADMIN_UID: 'admin',
+    FIREBASE_PROJECT_ID: 'project',
+    FIREBASE_WEB_API_KEY: 'test-key',
+    POST_PHOTOS: namespace(PostPhotoStorage),
+    PHOTO_LIBRARIES: namespace(PhotoLibrary),
+  };
+  const library = env.PHOTO_LIBRARIES.getByName('321');
+  const pack = crypto.randomUUID();
+  const image = crypto.randomUUID();
+  const packPath = `/libraries/321/${pack}`;
+  const imagePath = `${packPath}/photos/${image}`;
+  const send = (path, method, init = {}) => worker.fetch(new Request(new URL(path, endpoint), {
+    method,
+    body: init.body,
+    headers: { Origin: origin, Authorization: `Bearer ${token()}`, ...init.headers },
+  }), env);
+
+  assert.equal((await send(imagePath, 'PUT', {
+    body: jpeg,
+    headers: { 'Content-Type': 'image/jpeg', 'X-Photo-Name': 'wiosna.jpg' },
+  })).status, 204);
+  assert.equal((await send(packPath, 'PUT', {
+    body: JSON.stringify({ count: 1, name: 'Wiosna' }),
+  })).status, 200);
+  const { url } = await (await send(imagePath, 'POST')).json();
+  assert.equal(library.storage.getAlarm(), uploadedAt + day);
+  t.mock.timers.setTime(uploadedAt + day);
+  await library.fireAlarm();
+  assert.equal(library.storage.getAlarm(), expiresAt);
+  t.mock.timers.setTime(expiresAt - 1);
+  assert.equal((await send(imagePath, 'GET')).status, 200);
+
+  t.mock.timers.setTime(expiresAt);
+  assert.equal((await send(imagePath, 'POST')).status, 404);
+  await library.fireAlarm();
+  assert.equal(library.storage.get(`pack:${pack}`), undefined);
+  assert.equal(library.storage.get(`image:${pack}:${image}`), undefined);
+  assert.equal(library.storage.getAlarm(), null);
+  assert.deepEqual(new Uint8Array(await (await worker.fetch(new Request(url), env)).arrayBuffer()), jpeg);
+});
+
+test('opening a legacy library cleans up older packs and schedules remaining pack and draft expiry', async (t) => {
+  const now = Date.UTC(2026, 11, 19, 12);
+  const day = 24 * 60 * 60 * 1000;
+  t.mock.timers.enable({ apis: ['Date'], now });
+  const library = namespace(PhotoLibrary).getByName('321');
+  const expired = crypto.randomUUID();
+  const active = crypto.randomUUID();
+  const draft = crypto.randomUUID();
+  const image = crypto.randomUUID();
+  const photos = [{ id: image, name: 'wiosna.jpg' }];
+  for (const [prefix, id, createdAt] of [
+    ['pack', expired, now - 30 * day],
+    ['pack', active, now - 28 * day],
+    ['draft', draft, now - day / 2],
+  ]) {
+    library.storage.put(`${prefix}:${id}`, { id, name: id, photos, createdAt });
+    library.storage.put(`image:${id}:${image}`, jpeg.buffer);
+  }
+
+  const list = await library.fetch(new URL('/libraries/321', endpoint));
+  assert.deepEqual((await list.json()).packs.map(({ id }) => id), [active]);
+  assert.equal(library.storage.get(`pack:${expired}`), undefined);
+  assert.equal(library.storage.get(`image:${expired}:${image}`), undefined);
+  assert.equal(library.storage.getAlarm(), now + day / 2);
+
+  t.mock.timers.setTime(now + day / 2);
+  await library.fireAlarm();
+  assert.equal(library.storage.get(`draft:${draft}`), undefined);
+  assert.equal(library.storage.get(`image:${draft}:${image}`), undefined);
+  assert.ok(library.storage.get(`image:${active}:${image}`));
+  assert.equal(library.storage.getAlarm(), now + 2 * day);
+});
+
+test('a valid upload frees space by removing only the oldest packs from its own library', async (t) => {
+  const now = Date.UTC(2026, 11, 19, 12);
+  t.mock.timers.enable({ apis: ['Date'], now });
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ users: [{ localId: 'admin' }] }));
+  const env = {
+    PANEL_ORIGIN: origin,
+    PANEL_ADMIN_UID: 'admin',
+    FIREBASE_PROJECT_ID: 'project',
+    FIREBASE_WEB_API_KEY: 'test-key',
+    POST_PHOTOS: namespace(PostPhotoStorage),
+    PHOTO_LIBRARIES: namespace(PhotoLibrary),
+  };
+  const library = env.PHOTO_LIBRARIES.getByName('321');
+  const otherLibrary = env.PHOTO_LIBRARIES.getByName('987');
+  const oldest = crypto.randomUUID();
+  const newer = crypto.randomUUID();
+  const incoming = crypto.randomUUID();
+  const image = crypto.randomUUID();
+  const path = (pack) => `/libraries/321/${pack}`;
+  const send = (path, method, init = {}) => worker.fetch(new Request(new URL(path, endpoint), {
+    method,
+    body: init.body,
+    headers: { Origin: origin, Authorization: `Bearer ${token()}`, ...init.headers },
+  }), env);
+  const stage = (name, body = jpeg) => send(`${path(incoming)}/photos/${image}`, 'PUT', {
+    body,
+    headers: { 'Content-Type': 'image/jpeg', 'X-Photo-Name': name },
+  });
+  const commit = () => send(path(incoming), 'PUT', {
+    body: JSON.stringify({ count: 1, name: 'Nowa paczka' }),
+  });
+
+  const oldPack = { id: oldest, createdAt: now - 2, photos: [{ id: image, name: 'starsze.jpg' }] };
+  library.storage.put(`pack:${oldest}`, oldPack);
+  library.storage.put(`image:${oldest}:${image}`, jpeg.buffer);
+  otherLibrary.storage.put(`pack:${oldest}`, oldPack);
+  otherLibrary.storage.put(`image:${oldest}:${image}`, jpeg.buffer);
+  library.storage.put(`pack:${newer}`, {
+    id: newer, createdAt: now - 1, photos: [{ id: image, name: 'nowsze.jpg' }], bytes: 499_999_995,
+  });
+  const { url } = await (await send(`${path(oldest)}/photos/${image}`, 'POST')).json();
+  assert.equal((await stage('nowsze.jpg')).status, 204);
+  assert.equal((await commit()).status, 409);
+  assert.ok(library.storage.get(`image:${oldest}:${image}`));
+
+  assert.equal((await stage('starsze.jpg')).status, 204);
+  assert.equal((await commit()).status, 200);
+  assert.equal((await commit()).status, 200);
+  assert.equal(library.storage.get(`pack:${oldest}`), undefined);
+  assert.equal(library.storage.get(`image:${oldest}:${image}`), undefined);
+  assert.ok(library.storage.get(`pack:${newer}`));
+  assert.equal(library.storage.get(`pack:${incoming}`).bytes, jpeg.byteLength);
+  assert.ok(otherLibrary.storage.get(`image:${oldest}:${image}`));
+  assert.deepEqual(new Uint8Array(await (await worker.fetch(new Request(url), env)).arrayBuffer()), jpeg);
 });
